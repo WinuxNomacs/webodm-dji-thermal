@@ -8,6 +8,10 @@
   macOS"); Apple Silicon was checked without a Mac.
 
 **Later**
+- **Possible: thermal textures on an RGB model** (the user, 2026-11-30: "plan it as a possible phase"): wrap a
+  paired RGB flight's 3D model in the thermal flight's temperatures, so the 3D page shows the RGB geometry with
+  thermal readings. Needs a corrected thermal camera calibration first. Details: "Thermal textures on an RGB model
+  (possible, 2026-11-30)" below.
 - **Kelvin on screen** (the user, 2026-11-07: dropped from the header unit, "we may decide to add it back later if
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
@@ -2734,6 +2738,50 @@ no change. Tests: Django `test_converter` (the default, Laser rangefinder chosen
 `DistanceSource` embedded), `test_analyzer` (the defaults, a blank distance); Jest `measurement`, `frame` (Recorded
 column), `analyzer` (the menu's order and default, the help, the reworded findings), the four failing on the old
 code. Jest 420, ESLint, Ruff.
+
+## Thermal textures on an RGB model (possible, 2026-11-30)
+
+**The request** (the user, 2026-11-30, after a quality check of two production tasks in a webodm-perf session): the
+3D model of a thermal task comes out wavy, lumpy and full of holes; can the thermal texture wrap the paired RGB
+flight's model instead? Planned as a possible phase; nothing built.
+
+**Why a thermal-only model is poor** (measured 2026-11-30 on the user's production tasks Roof Sample, 327 M4T thermal
+frames as `_T_temp_c.tiff`, and HomerunObliqueRGB, 1,005 M4T RGB frames of the same house, flown six weeks apart,
+both RTK):
+
+- 640 x 512 frames with little texture: 643 matched features per image (median) against 1,796 for the RGB flight,
+  37,343 sparse points against 468,745.
+- The thermal geometry is squashed: against the RGB surface model (both RTK, no horizontal shift between them), the
+  thermal one has the ground 8.6 m too high and the roof tops 3.5 m too high, so the house is about 4 m tall instead
+  of about 9. The thermal cameras themselves sit within about 2 cm of their RTK positions.
+- Likely cause, not proven: a nadir-only flight at one altitude (236.2 to 236.4 m) leaves the thermal camera's focal
+  length and distortion poorly constrained; the focal length moved 9% in calibration (1.444 to 1.576). ODX's own help
+  names this doming and offers `--use-fixed-camera-params` and `--cameras`.
+- The RGB task has its own problem to fix first: 47 of its cameras were misplaced by the reconstruction (a block of
+  about 40 moved together by about 5.3 m, two by 38 and 75 m; 44 of them from one nadir pass), which doubles the roof.
+  Reprocessing without them is the first step.
+
+**What it would take** (to plan properly before building):
+
+1. A trustworthy thermal camera calibration: either a short calibration flight (obliques and two altitudes over a
+   textured site, processed once), or one solved against the RGB geometry (focal length and distortion so that the
+   thermal surface model lands on the RGB one). Then reprocess the thermal flight with `--cameras` and
+   `--use-fixed-camera-params`, and check its surface model against the RGB one (target: within about 10 cm).
+2. Texture the RGB mesh with the thermal frames: undistort the temperature TIFFs with that calibration, hand their
+   poses and the RGB mesh to ODX's `texrecon` (in the NodeODX image), keep float32 temperature textures as a Thermal
+   Task's are (Thermal 3D, below).
+3. Show it on the 3D page as Thermal 3D does today (`model3d.js` reads the float32 textures): which task holds the
+   result, and how WebODM gets it (a new task's assets, an import, or files beside the RGB task), is open.
+
+**Builds on:** the DJI Thermal Task flow (temperature TIFFs), Thermal 3D (float32 textures, the 3D page's palette and
+readings).
+
+**Limits:** a nadir thermal flight gives walls little or no thermal texture; flights on different days differ in
+vegetation and anything moved; temperatures are those of the thermal flight's day.
+
+**Open decisions:** where the calibration comes from (a calibration flight against solving it from the RGB model);
+whether the plugin runs the steps itself (inside WebODM's worker or a node) or guides the user through two ODX tasks;
+whether walls keep the RGB colours where no thermal frame saw them.
 
 ## Done: Thermal 3D
 
