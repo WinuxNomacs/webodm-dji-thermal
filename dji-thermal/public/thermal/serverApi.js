@@ -5,10 +5,10 @@ import $ from 'jquery';
 const PLUGIN_API = "/api/plugins/dji-thermal";
 
 // How long a request sending files may take before it is given up on (and sent again, see upload.js): a base, plus
-// their size at a slow connection's speed, as the Analyzer's own upload. A request dropped on the way (browser, WSL
+// their size at a slow connection's speed (two photos share it, upload.js CONCURRENCY), as the Analyzer's own upload. A request dropped on the way (browser, WSL
 // relay, Docker proxy) would otherwise wait forever.
 const TIMEOUT_BASE_MS = 30000;
-const TIMEOUT_BYTES_PER_MS = 128;     // 128 KB/s
+const TIMEOUT_BYTES_PER_MS = 64;      // 64 KB/s
 export function filesTimeout(files){
     return TIMEOUT_BASE_MS + Math.round(files.reduce((s, f) => s + (f.size || 0), 0) / TIMEOUT_BYTES_PER_MS);
 }
@@ -60,6 +60,8 @@ export default {
     uploadFiles: (projectId, taskId, files) => postForm(`${tasksUrl(projectId)}${taskId}/upload/`, {}, files),
 
     commit: (projectId, taskId) => request({url: `${tasksUrl(projectId)}${taskId}/commit/`, type: "POST", dataType: "json"}),
+
+    getTask: (projectId, taskId) => request({url: `${tasksUrl(projectId)}${taskId}/`, type: "GET", dataType: "json"}),
 
     removeTask: (projectId, taskId) => request({url: `${tasksUrl(projectId)}${taskId}/remove/`, type: "POST"}),
 

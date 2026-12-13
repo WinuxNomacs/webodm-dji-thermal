@@ -28,6 +28,10 @@ function page(name) {
 
 const jsonResponse = (data, ok = true) => Promise.resolve({ok, json: () => Promise.resolve(data)});
 const flush = () => new Promise(r => setTimeout(r, 0));
+// The waits before an upload request is sent again, passed at once; settle: until they all are
+const WAITS = core.RETRY_WAITS_MS.slice();
+core.RETRY_WAITS_MS.fill(0);
+const settle = async () => { for (let i = 0; i < 2 * WAITS.length + 2; i++) await flush(); };
 // Lets the promises of a fetch and its JSON settle, with fake timers too
 const ticks = async (n = 20) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 afterEach(() => jest.useRealTimers());
@@ -193,8 +197,43 @@ describe("analyzer core", () => {
         expect(progress).toHaveBeenLastCalledWith({sent: 2, total: 2, bytesSent: 20, bytesTotal: 20});
 
         const failing = jest.fn(() => Promise.reject(new Error("offline")));
-        expect(await core.uploadFiles(failing, "/up", "tok", files, null, FD)).toEqual({saved: 0, failed: [files[0], files[2]], canceled: false, reason: ""});
-        expect(failing).toHaveBeenCalledTimes(3);
+        expect(await core.uploadFiles(failing, "/up", "tok", files, null, FD)).toEqual({saved: 0, failed: [files[0], files[2]], canceled: false, 
+            reason: "The server can't be reached"});
+        expect(failing).toHaveBeenCalledTimes(1 + WAITS.length);
+
+        // One answered with an error of the server's, without a reason: not for as long
+        const broken = jest.fn(() => Promise.resolve({ok: false, status: 500, json: () => Promise.reject(new Error("HTML"))}));
+        expect((await core.uploadFiles(broken, "/up", "tok", files, null, FD)).reason).toBe("");
+        expect(broken).toHaveBeenCalledTimes(3);
+    });
+
+    it("waits longer each time before it sends a batch again while the server is away, saying so, and then loses none", async () => {
+        jest.useFakeTimers();
+        class FD { constructor() { this.parts = []; } append(k, v, n) { this.parts.push([k, n || v]); } }
+        core.RETRY_WAITS_MS.splice(0, WAITS.length, ...WAITS);
+        try {
+            let down = true;
+            const fetchFn = jest.fn((url, opts) => down ? Promise.reject(new TypeError("Failed to fetch")) :
+                jsonResponse({saved: opts.body.parts.filter(p => p[0] === "images").length}));
+            const progress = jest.fn();
+            let r = null;
+            core.uploadFiles(fetchFn, "/up", "tok", Array.from({length: 40}, (_, i) => ({name: i + ".JPG", size: 1})), progress, FD)
+                .then(v => { r = v; });
+            await ticks();
+            expect(fetchFn).toHaveBeenCalledTimes(3);
+            expect(core.uploadText(progress.mock.calls[0][0])).toBe("Uploading 0 of 40 images (0%): the server doesn't answer, trying again…");
+            jest.advanceTimersByTime(WAITS[0] - 1);
+            await ticks();
+            expect(fetchFn).toHaveBeenCalledTimes(3);
+            jest.advanceTimersByTime(1);
+            await ticks();
+            expect(fetchFn).toHaveBeenCalledTimes(6);
+            down = false;
+            jest.advanceTimersByTime(WAITS[1]);
+            await ticks(); await ticks();
+            expect(r).toEqual({saved: 40, failed: [], canceled: false, reason: ""});
+            expect(progress.mock.calls[progress.mock.calls.length - 1][0].waiting).toBeUndefined();
+        } finally { core.RETRY_WAITS_MS.fill(0); }
     });
 
     it("does not count a batch that failed as sent, so the progress stops short of the images missing", async () => {
@@ -209,30 +248,32 @@ describe("analyzer core", () => {
         const r = await core.uploadFiles(fetchFn, "/up", "tok", files, progress, FD);
         expect(r.saved).toBe(10);
         expect(r.failed).toEqual(files.slice(10));
-        expect(progress).toHaveBeenCalledTimes(1);
-        expect(progress).toHaveBeenLastCalledWith({sent: 10, total: 12, bytesSent: 10, bytesTotal: 12});
+        expect(progress.mock.calls.map(c => c[0].sent).every(n => n <= 10)).toBe(true);
+        expect(progress).toHaveBeenCalledWith({sent: 10, total: 12, bytesSent: 10, bytesTotal: 12});
     });
 
     it("gives up on a request that never answers after its timeout, sends it again, then counts its images as failed", async () => {
         jest.useFakeTimers();
         class FD { append() {} }
         const files = [{name: "a.JPG", size: 1048576}];
-        expect(core.batchTimeout(1048576)).toBe(30000 + 8192);
+        expect(core.batchTimeout(1048576)).toBe(30000 + 3 * 8192);      // the connection shared by three
         const stalled = jest.fn(() => new Promise(() => {}));    // ignores its signal too
         let r = null;
         core.uploadFiles(stalled, "/up", "tok", files, null, FD).then(v => { r = v; });
         await ticks();
         expect(stalled).toHaveBeenCalledTimes(1);
+        for (let i = 1; i <= WAITS.length; i++) {
+            jest.advanceTimersByTime(core.batchTimeout(1048576));
+            await ticks();
+            jest.advanceTimersByTime(0);       // the wait
+            await ticks();
+            expect(stalled.mock.calls[i - 1][1].signal.aborted).toBe(true);
+            expect(stalled).toHaveBeenCalledTimes(1 + i);
+        }
         jest.advanceTimersByTime(core.batchTimeout(1048576));
-        await ticks();
-        expect(stalled.mock.calls[0][1].signal.aborted).toBe(true);
-        expect(stalled).toHaveBeenCalledTimes(2);
-        jest.advanceTimersByTime(core.batchTimeout(1048576));
-        await ticks();
-        jest.advanceTimersByTime(core.batchTimeout(1048576));
-        await ticks();
-        expect(stalled).toHaveBeenCalledTimes(3);
-        expect(r).toEqual({saved: 0, failed: files, canceled: false, reason: ""});
+        await ticks(100);
+        expect(stalled).toHaveBeenCalledTimes(1 + WAITS.length);
+        expect(r).toEqual({saved: 0, failed: files, canceled: false, reason: "The server can't be reached"});
 
         // A request that answers late, but before its timeout, is not sent again
         let answer;
@@ -769,7 +810,7 @@ describe("datasets list actions and an upload that does not all arrive", () => {
         datasets.init(document, fetchFn, nav);
         await choose(NAMES);
         click(document.getElementById("ta-new-create"));
-        await flush(); await flush();
+        await settle();
 
         expect(calls(fetchFn)).not.toContain("POST " + API + "datasets/8/analyze");
         expect(document.getElementById("ta-new-error").textContent).toBe(
@@ -799,7 +840,7 @@ describe("datasets list actions and an upload that does not all arrive", () => {
         datasets.init(document, fetchFn, nav);
         await choose(NAMES);
         click(document.getElementById("ta-new-create"));
-        await flush(); await flush();
+        await settle();
         click(document.getElementById("ta-new-without"));
         await flush();
         expect(calls(fetchFn)).toContain("POST " + API + "datasets/8/analyze");
@@ -812,7 +853,7 @@ describe("datasets list actions and an upload that does not all arrive", () => {
         }), jest.fn());
         await choose(["a_T.JPG"]);
         click(document.getElementById("ta-new-create"));
-        await flush(); await flush();
+        await settle();
         expect(document.getElementById("ta-new-error").textContent).toMatch(/None arrived/);
         expect(document.getElementById("ta-new-retry").hidden).toBe(false);
         expect(document.getElementById("ta-new-without").hidden).toBe(true);
@@ -1402,17 +1443,19 @@ describe("a dataset's page", () => {
         dataset.init(document, fetchFn);
         await flush();
         addImages(NAMES);
-        await flush(); await flush();
-        expect(calls(fetchFn)).toContain("POST " + URL5 + "/analyze");
+        await settle();
+        // Not analyzed yet: the server refuses images while it is
+        expect(calls(fetchFn)).not.toContain("POST " + URL5 + "/analyze");
         expect(document.getElementById("ta-add-failed").hidden).toBe(false);
-        expect(document.getElementById("ta-add-failed-text").textContent).toBe("1 image could not be sent: k_T.JPG.");
+        expect(document.getElementById("ta-add-failed-text").textContent).toBe(
+            "1 image could not be sent: k_T.JPG. 10 images arrived: send the others again, or analyze without them.");
 
         failing = false;
         click(document.getElementById("ta-add-retry"));
         await flush(); await flush();
         const uploads = fetchFn.mock.calls.filter(c => c[0] === URL5 + "/upload");
         expect(paths(uploads[uploads.length - 1][1])).toEqual(["k_T.JPG"]);
-        expect(calls(fetchFn).filter(c => c === "POST " + URL5 + "/analyze").length).toBe(2);
+        expect(calls(fetchFn).filter(c => c === "POST " + URL5 + "/analyze").length).toBe(1);
         expect(document.getElementById("ta-add-failed").hidden).toBe(true);
     });
 

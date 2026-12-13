@@ -7,9 +7,16 @@
                        unreadable: "Unreadable", unsupported: "Unsupported camera"};
 
     var BATCH_FILES = 10;               // images per upload request
-    var BATCH_BYTES = 40 * 1024 * 1024; // or fewer, when they are large
+    var BATCH_BYTES = 16 * 1024 * 1024; // or fewer, when they are large
     var PARALLEL = 3;                   // requests at once
-    var RETRIES = 2;                    // a failed request is sent again this many times
+    // The waits before a request the server never answered is sent again: about a minute and a half in all, a dropped
+    // connection or WebODM restarting. The DJI Thermal Task panel's too (thermal/upload.js)
+    var RETRY_WAITS_MS = [2000, 5000, 10000, 20000, 30000, 30000];
+    var RETRIES_ANSWERED = 2;           // one answered with an error, without a reason, is sent again this many times
+    // A proxy's answer while WebODM restarts or is overloaded (502, 503, 504): as good as none
+    var GATEWAY_STATUSES = [502, 503, 504];
+    function unanswered(status) { return !status || GATEWAY_STATUSES.indexOf(status) >= 0; }
+    var GONE = "The server can't be reached";
 
     function escapeHtml(t) {
         return String(t === null || t === undefined ? "" : t).replace(/[&<>"']/g, function (c) {
@@ -234,17 +241,18 @@
     }
 
     // How long one upload request may take before it is given up on (and sent again): a base, plus its size at a slow
-    // connection's speed. A request dropped on the way (browser, WSL relay, Docker proxy) would otherwise wait forever.
+    // connection's speed, shared by the PARALLEL requests. A request dropped on the way (browser, WSL relay, Docker proxy) would otherwise wait forever.
     var TIMEOUT_BASE_MS = 30000;
     var TIMEOUT_BYTES_PER_MS = 128;     // 128 KB/s
-    function batchTimeout(bytes) { return TIMEOUT_BASE_MS + Math.round((bytes || 0) / TIMEOUT_BYTES_PER_MS); }
+    function batchTimeout(bytes) { return TIMEOUT_BASE_MS + Math.round((bytes || 0) * PARALLEL / TIMEOUT_BYTES_PER_MS); }
 
-    // Uploads images to a dataset, PARALLEL requests at a time. onProgress({sent, total, bytesSent, bytesTotal}).
+    // Uploads images to a dataset, PARALLEL requests at a time. onProgress({sent, total, bytesSent, bytesTotal}), with
+    // waiting: true while the server doesn't answer and they are sent again after a wait.
     // options.signal: an AbortSignal that cancels the upload (the requests in flight are aborted, no more are sent).
     // Resolves to {saved, failed, canceled, reason} (failed: the images that were not saved, as the Files given, to
     // send them again; when canceled, those not sent too; reason: why the server refused them, or ""). A refusal the
     // server gives a reason for (over quota, an analysis running, a full disk) holds for the whole dataset: it is not
-    // sent again, and the batches not sent yet are not sent.
+    // sent again, and the batches not sent yet are not sent; nor are they once the server can't be reached.
     function uploadFiles(fetchFn, url, csrf, files, onProgress, FormDataClass, options) {
         FormDataClass = FormDataClass || root.FormData;
         options = options || {};
@@ -287,6 +295,7 @@
                 if (res.ok) return res.json();
                 return readJson(res).then(function (r) {
                     var e = new Error("upload failed: " + res.status);
+                    e.status = res.status;
                     e.reason = errorText(r.data, "");
                     throw e;
                 });
@@ -295,26 +304,59 @@
                                                        function (e) { done(); throw e; });
         }
 
-        // One batch, sent again up to RETRIES times: resolves to the number of images saved (null when it failed)
-        function send(batch, attempt) {
+        var waiting = 0;                // the batches waiting to be sent again
+        function report() {
+            if (!onProgress || canceled()) return;
+            var p = {sent: state.sent, total: total, bytesSent: state.bytesSent, bytesTotal: bytesTotal};
+            if (waiting) p.waiting = true;
+            onProgress(p);
+        }
+
+        // ms later, or at once when the upload is canceled
+        function pause(ms) {
+            return new Promise(function (resolve) {
+                var timer = root.setTimeout(done, ms);
+                function done() {
+                    root.clearTimeout(timer);
+                    if (signal) signal.removeEventListener("abort", done);
+                    resolve();
+                }
+                if (signal) signal.addEventListener("abort", done);
+            });
+        }
+
+        // One batch, sent again after a wait each time: resolves to the number of images saved (null when it failed)
+        function send(batch, attempt, sentBefore) {
             return request(batch)
                 .then(function (r) { return r.saved || 0; })
                 .catch(function (e) {
-                    if (e.reason) state.reason = state.reason || e.reason;
-                    else if (attempt < RETRIES && !canceled()) return send(batch, attempt + 1);
-                    batch.forEach(function (f) { state.failed.push(f); });
-                    return null;
+                    var lost = unanswered(e.status);
+                    if (e.reason && !lost) state.reason = state.reason || e.reason;
+                    else if (attempt < (lost ? RETRY_WAITS_MS.length : RETRIES_ANSWERED) && !canceled() && !state.reason) {
+                        waiting++;
+                        report();
+                        return pause(RETRY_WAITS_MS[attempt]).then(function () {
+                            waiting--;
+                            return canceled() ? fail() : send(batch, attempt + 1, sentBefore);
+                        });
+                    // No other batch arrived meanwhile either: it's the server, not this one
+                    } else if (lost && !canceled() && state.sent === sentBefore) state.reason = state.reason || GONE;
+                    return fail();
                 });
+            function fail() {
+                batch.forEach(function (f) { state.failed.push(f); });
+                return null;
+            }
         }
 
         function sendBatch(batch) {
-            return send(batch, 0).then(function (saved) {
+            return send(batch, 0, state.sent).then(function (saved) {
                 // A batch that failed is not counted as sent: the progress never reaches 100% with images missing
                 if (saved === null) return;
                 state.saved += saved;
                 state.sent += batch.length;
                 state.bytesSent += batch.reduce(function (s, f) { return s + f.size; }, 0);
-                if (onProgress && !canceled()) onProgress({sent: state.sent, total: total, bytesSent: state.bytesSent, bytesTotal: bytesTotal});
+                report();
             });
         }
 
@@ -331,6 +373,13 @@
             queue.forEach(function (batch) { batch.forEach(function (f) { state.failed.push(f); }); });
             return {saved: state.saved, failed: state.failed, canceled: canceled(), reason: state.reason};
         });
+    }
+
+    // How far an upload is (uploadFiles' progress)
+    function uploadText(p) {
+        var pct = p.bytesTotal ? Math.round(p.bytesSent / p.bytesTotal * 100) : 0;
+        return "Uploading " + p.sent + " of " + p.total + " images (" + pct + "%)" +
+            (p.waiting ? ": the server doesn't answer, trying again…" : "");
     }
 
     // What an upload could not send, naming the first few images, and why when the server said (uploadFiles' reason)
@@ -676,7 +725,7 @@
         isImage: isImage, exifCamera: exifCamera, readCamera: readCamera, datasetName: datasetName, namingImage: namingImage, batches: batches, uploadFiles: uploadFiles, readJson: readJson, pollDelay: pollDelay, unreachable: unreachable, errorText: errorText,
         framesPalette: framesPalette, unitOf: unitOf, userUnit: userUnit, unitSymbol: unitSymbol, convertTemp: convertTemp, convertDelta: convertDelta,
         formatTemp: formatTemp, formatDelta: formatDelta, stageText: stageText, mosaicLabel: mosaicLabel,
-        batchTimeout: batchTimeout, failedText: failedText, median: median, count: count, deleteText: deleteText, dialog: dialog, ask: ask, askName: askName,
+        batchTimeout: batchTimeout, RETRY_WAITS_MS: RETRY_WAITS_MS, unanswered: unanswered, uploadText: uploadText, failedText: failedText, median: median, count: count, deleteText: deleteText, dialog: dialog, ask: ask, askName: askName,
         preferences: preferences, setPreferences: setPreferences, editPreferences: editPreferences, bindPreferences: bindPreferences,
         setUserUnit: setUserUnit, savePalette: savePalette, saveDisplay: saveDisplay, pointerTemperature: pointerTemperature,
         bindPointerTemperature: bindPointerTemperature, pointerLabel: pointerLabel, plainPointer: plainPointer, paletteOptions: paletteOptions, sortRows: sortRows,

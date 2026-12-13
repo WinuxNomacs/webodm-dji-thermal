@@ -16,7 +16,7 @@ describe("DJI Thermal Task's server calls", () => {
         $.ajax.mockReturnValue(answer({data: {status: "converted"}}));
         const photo = new File([new Uint8Array(1280000)], "DJI_0001_T.JPG");
         serverApi.convert(7, "t1", photo, {unit: "C"});
-        expect($.ajax.mock.calls[0][0].timeout).toBe(30000 + 10000);
+        expect($.ajax.mock.calls[0][0].timeout).toBe(30000 + 20000);
         expect(filesTimeout([])).toBe(30000);
     });
 

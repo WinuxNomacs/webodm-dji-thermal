@@ -79,8 +79,9 @@ starts. Pick another preset to use your own. The thermal frames keep their size;
 
 Each photo is converted into a temperature image as it uploads, a few at a time. If a photo can't be converted,
 it's left out and the panel says why; the task processes the others. Keep the page open until the upload is done: leaving it
-asks first, as leaving would stop the upload half way. A request the server didn't answer (or WebODM restarting) is
-sent again.
+asks first, as leaving would stop the upload half way. When the connection drops or WebODM restarts, the panel says
+"The server doesn't answer: trying again…" and goes on once it's back; after about a minute and a half without an
+answer, the upload stops without making a task of only some of the photos.
 
 ## 4. Look at the result
 

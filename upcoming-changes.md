@@ -7,7 +7,7 @@
   4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
-  2026-12-13" below): V1 lost photos and uploads, V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
+  2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
   missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" goes between V1 and V2: the second dev
   stack then runs 4.1.1.
 - **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
@@ -42,6 +42,19 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **V1. Lost photos and uploads** (`lost-photos`) — 2026-12-13, built; the findings' numbers as in "Review of 2026-12-13".
+  V1-1 `conversion_tasks.use_for_parent` takes the task out of the partial ones; `api.py` `deleted_at` and
+  `WorksetProgress.jsx` say when WebODM deletes one whose workset failed, was canceled or didn't go in. V1-2 one retry
+  schedule (`analyzer_core.js` `RETRY_WAITS_MS`, 97 s in all) for the Analyzer's uploads and the panel's
+  (`upload.js` `retried`), shown as "The server doesn't answer: trying again…"; a photo that fails while the server
+  answers others is left out, a server gone ends the upload without a task; `commit` and the workset are sent again only
+  after asking whether the first arrived (WebODM's commit has no guard against a second). V1-3 `datasets.lost`: neither
+  with the worker nor in the broker's queue for 15 s. V1-4 a failed check of the photos says so. V1-5 batches of 16 MB
+  (were 40), the timeout counted for the connection shared by the parallel requests. V1-6 the dataset page analyzes once
+  every image arrived. V1-7 the other photos' progress. V1-8 the TIFFs are put together in the task's folder before it
+  is cleared. Tests: `test_analyzer`, `test_api`, `upload.test.js`, `analyzer.test.js`; Django 281 on 4.0.0
+  (`skipped=3`), Jest 426. Live on 4.0.0 (a "Live check V1" project, deleted): the connection cut for 6 s and the
+  commit's answer dropped, one task with all 5 photos; a workset canceled, its deletion date shown in both places.
 - **Windows heartbeat bug** (`windows-heartbeat`; GitHub issue 2) — 2026-12-13, built. On native Windows WebODM's worker
   runs jobs as eventlet green threads in one OS thread: the heartbeat's thread was one too, wrote once and never ran
   again while the job computed, so `check_stale` marked any job failed after 5 minutes (worksets canceled at 301.2 s in
@@ -3613,7 +3626,7 @@ Three reviews read the server's Python, the plugin's pages and the map and 3D co
 [C] = read again in the code afterwards, [E] = shown by an experiment, the others are the reviews' own tracing: check
 each before fixing it, and see its test fail first.
 
-**V1. Lost photos and uploads**
+**V1. Lost photos and uploads** (built 2026-12-13, see Done)
 - Decided (the user, 2026-12-13): a task whose workset failed or was canceled keeps WebODM's 72 hours, but the project
   page and the docs say when it is deleted; **Use for parent task** keeps it.
 - V1-1 [C] A DJI Thermal Task whose workset failed or was canceled stays `partial`, also after **Use for parent task**
