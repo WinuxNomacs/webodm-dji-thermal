@@ -3649,6 +3649,21 @@ each before fixing it, and see its test fail first.
   viable (a later WebODM change breaking it is accepted: its maintainer wants the streaming to work for plugins). If
   it can't work as it is, the user asks the maintainer for a change; only otherwise the plugin's own copy of the model,
   discussed first.
+- Researched (2026-12-13, live on 4.1.1 with a copy of the HomerunObliqueII task): **the pieces can be coloured as
+  WebODM is**, nothing to ask its maintainer.
+  - How: `NXTObject` (found in the scene by `isNXTObject`) has a public `material` setter: it gives every piece a
+    clone with the piece's texture, the later ones too (30 of 30), and calls the material's `onBeforeCompile`. There
+    the grey is looked up in a palette texture. ODX stretches the GLB's grey over the whole model (`modules/gltf.py`):
+    grey 0 is the lower of 0 °C and the coldest texel, 255 the hottest, so one palette texture serves all pieces.
+    Setting the old material puts WebODM's look back.
+  - Limit: 255 grey steps over the model's whole range, stray texels included: 0.19 to 0.64 °C a step on the dev
+    server's six thermal models (64 to 92 steps in Auto's colour range). Against the exact values, per triangle, at the finest
+    pieces: median 0.24 °C off, 95th percentile 1.43 °C, 9% over 1 °C (first view: 0.32, 1.8, 13%). On screen the same
+    as exact in Auto's range; blocky in a range of 4 °C.
+  - Exact: cnxt never simplifies the shapes (946,000 of 946,000 triangles drawn found in the GLB), so the plugin's
+    own copy of the GLB with its exact textures can be drawn in the pieces' place (tried: under `modelRoot`, moved by
+    the metadata's `rtc`, the pieces hidden). The plugin needs that copy's shapes anyway, to read exact temperatures. To
+    handle then: WebODM's crop, its Point Cloud / Textured Model switch, phones' memory (V2-6).
 - V2-1 [C] 4.1 loads a streamed model (NXT) under its new `modelRoot` group: `model3d.js` `findModel` looks for the GLB's
   materials among the scene's children, so the textured model stays in grey, with the legend shown. Also the GLB
   fallback under `modelRoot` (`shown()` stays true on the point cloud).
