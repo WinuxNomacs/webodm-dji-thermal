@@ -4,6 +4,7 @@ install runs the plugin's Python on Windows). Kept free of Django, so that its t
 """
 
 import os
+import threading
 import time
 from contextlib import contextmanager
 
@@ -16,10 +17,25 @@ except ImportError:  # Windows
 # How long replace() waits for another process to close the file it replaces (Windows)
 REPLACE_TRIES = 20
 REPLACE_WAIT = 0.05
+# How often exclusive() tries again for a lock another holds (Windows)
+LOCK_WAIT = 0.02
 # Whether WebODM's worker answers while it runs a job: its Linux workers (Docker) are processes whose parent answers;
-# its native Windows install runs them as eventlet green threads, which a job busy computing holds up, heartbeat and
-# answers alike (see datasets.check_stale)
+# its native Windows install runs them as eventlet green threads, which a job busy computing holds up, its answers
+# included (see datasets.check_stale); its heartbeat runs on in a thread of the system's (threads)
 BUSY_WORKER_ANSWERS = os.name != 'nt'
+
+
+def threads():
+    """
+    The threading module whose threads run beside a job that computes without a pause: the standard one. In WebODM's
+    native Windows worker eventlet replaces it with green threads, which take turns only when the job pauses; there,
+    the one it replaced.
+    """
+    try:
+        from eventlet import patcher
+    except ImportError:
+        return threading
+    return patcher.original('threading') if patcher.is_monkey_patched('thread') else threading
 
 
 @contextmanager
@@ -36,14 +52,15 @@ def exclusive(f):
             fcntl.flock(f, fcntl.LOCK_UN)
         return
 
-    # Windows: the file's first byte locked; LK_LOCK tries for 10 seconds, then raises
+    # Windows: the file's first byte locked. Asked again after a sleep, never waited for in the system's call
+    # (LK_LOCK): that stops all of WebODM's eventlet worker, the job holding the lock included, so for good
     f.seek(0)
     while True:
         try:
-            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
             break
-        except OSError:
-            pass
+        except PermissionError:
+            time.sleep(LOCK_WAIT)
     try:
         yield
     finally:

@@ -459,9 +459,12 @@ def run_job(module, function, *args, rel=None):
     """
     import importlib
     import threading
-    stop = threading.Event()
     datasets = importlib.import_module(module.rsplit('.', 1)[0] + '.datasets')
-    # A worker started before the plugin was updated runs its old datasets module, without a heartbeat
+    # A worker started before the plugin was updated runs its old modules: without threads, or a heartbeat
+    portable = getattr(datasets, 'portable', None)
+    if hasattr(portable, 'threads'):
+        threading = portable.threads()
+    stop = threading.Event()
     if rel is not None and hasattr(datasets, 'beat'):
         task = datasets.Task.objects.filter(pk=args[0]).first()
         if task is not None:
@@ -473,12 +476,16 @@ def run_job(module, function, *args, rel=None):
 
 
 def beat(task, run_id, rel, stop):
-    """A running job's heartbeat (see check_stale), until it ends or is no longer the job's run"""
-    try:
-        while update_job(task, if_run=run_id, rel=rel, heartbeat_at=now()) and not stop.wait(HEARTBEAT_SECONDS):
-            pass
-    except OSError as e:     # the dataset being deleted under it
-        logger.info("A job's heartbeat stopped: {}".format(e))
+    """A running job's heartbeat (see check_stale), until it ends or is no longer the job's run. One that can't be
+    written (the job's file held open on Windows, a full disk) is tried again at the next: the job still runs"""
+    while True:
+        try:
+            if not update_job(task, if_run=run_id, rel=rel, heartbeat_at=now()):
+                return
+        except OSError as e:
+            logger.info("A job's heartbeat could not be written: {}".format(e))
+        if stop.wait(HEARTBEAT_SECONDS):
+            return
 
 
 def start_job(task, module, function, *args, rel=JOB_FILE, running='analyzing', **fields):

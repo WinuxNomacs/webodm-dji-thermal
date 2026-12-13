@@ -3,27 +3,11 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Bug: on native Windows, a job over 5 minutes is marked failed while it runs** (GitHub issue 2, 2026-11-28: plugin
-  1.5.0 on WebODM 4.1.0; validated 2026-12-13, the user: only record it for now).
-  - Cause (from the code and the reporter's log, not reproduced yet): WebODM's Windows worker runs its jobs as eventlet
-    green threads in one OS thread. `datasets.run_job`'s heartbeat thread becomes a green thread too: it writes once,
-    then never runs again while the job computes. Progress writes don't refresh `heartbeat_at`, and the blocked worker
-    can't answer `worker_has`, so `check_stale` marks the job failed at `STALE_SECONDS` (300) and clears its run id; the
-    job stops at its next progress write.
-  - Evidence: two workset runs canceled at 301.2 s. A third job, canceled at 511 s, is probably the same, not proven.
-  - Reach: the analysis, worksets, mosaics and measuring on native Windows, while a page polls the job. Docker is not
-    affected. Missed because the Windows checks used about 40 frames.
-  - Proposed fix: the heartbeat in a real OS thread. A helper in `portable.py` gives
-    `eventlet.patcher.original('threading')` when eventlet has patched threads, else the standard module; `run_job`
-    uses it, guarded with `hasattr` for a worker still running the old modules. `STALE_SECONDS` stays, so a worker that
-    really crashed on Windows still shows after 5 minutes.
-  - Not chosen: a longer limit (it only moves the failure); refreshing the heartbeat only on progress writes (steps that
-    report nothing, as the analysis's summary, stay uncovered); yielding to eventlet inside jobs (a green thread could
-    wait for the dataset's lock while another holds it, stopping the worker).
-  - Checks: reproduced first with eventlet 0.41.3 (WebODM 4.0.0's pin on Windows) in a scratch environment; a test in
-    `test_portable.py`, skipped without eventlet; the Django suite on 4.x; on native Windows, a workset of
-    over 5 minutes that finishes with its page open. `docs/troubleshooting.md` updated.
-  - Once released: reply on issue 2 and close it (the user: no reply before).
+- **The next release's focus** (the user, 2026-12-13): bug fixes, and seamless support for and integration with WebODM
+  4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
+- **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
+  finishes with its page open (with the release's other Windows checks). Once released: reply on issue 2 and close it
+  (the user: no reply before).
 - **Drop WebODM 3.x** (the user, 2026-12-13: "With the next release we stop supporting WebODM version 3.*.* and only
   carry 4.*.*+ versions going forward"): must be done before the next release, whichever it is; 1.5.0 is the last for
   3.x. To be planned with the user first. What it touches:
@@ -53,6 +37,17 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **Windows heartbeat bug** (`windows-heartbeat`; GitHub issue 2) — 2026-12-13, built. On native Windows WebODM's worker
+  runs jobs as eventlet green threads in one OS thread: the heartbeat's thread was one too, wrote once and never ran
+  again while the job computed, so `check_stale` marked any job failed after 5 minutes (worksets canceled at 301.2 s in
+  the reporter's log). Now `portable.threads` gives the threading module eventlet replaced, and `datasets.run_job`
+  starts the heartbeat with it. Found on the way and fixed: **two jobs wanting a dataset's lock could stop the whole
+  Windows worker for good** (`msvcrt` `LK_LOCK` waits in the system's call, so the green thread holding the lock never
+  ran to release it: `portable.exclusive` now asks with `LK_NBLCK` and sleeps between); and a heartbeat that failed to
+  be written once (the job's file held open, a full disk) never came back: `datasets.beat` tries again at the next.
+  Tests: `test_portable` (both eventlet cases seen failing, then passing, with the Python 3.14 and eventlet 0.41.3 of
+  `C:\WebODM`), `test_analyzer` `test_a_heartbeat_that_cannot_be_written_...`; Django 272 on 4.0.0 (`skipped=3`).
+  `docs/troubleshooting.md`.
 - **Release 1.5.0** — 2026-11-27, `release/1.5.0` (the user: "push main and prepare the 1.5.0 release"): everything
   since 1.4.0 (D1, D4, D5 and the "verify it on your drone" wording, R45, R46, dji-thermal-cli 1.15.0); manifest
   1.5.0, `CHANGELOG.md` (README has no version). Reviewed first: nothing to fix (the ΔT labels' `first` and `second`
