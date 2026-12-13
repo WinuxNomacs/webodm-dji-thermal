@@ -3,6 +3,31 @@
 ## Phases (current and upcoming)
 
 **Up next**
+- **Bug: on native Windows, a job over 5 minutes is marked failed while it runs** (GitHub issue 2, 2026-11-28: plugin
+  1.5.0 on WebODM 4.1.0; validated 2026-12-13, the user: only record it for now).
+  - Cause (from the code and the reporter's log, not reproduced yet): WebODM's Windows worker runs its jobs as eventlet
+    green threads in one OS thread. `datasets.run_job`'s heartbeat thread becomes a green thread too: it writes once,
+    then never runs again while the job computes. Progress writes don't refresh `heartbeat_at`, and the blocked worker
+    can't answer `worker_has`, so `check_stale` marks the job failed at `STALE_SECONDS` (300) and clears its run id; the
+    job stops at its next progress write.
+  - Evidence: two workset runs canceled at 301.2 s. A third job, canceled at 511 s, is probably the same, not proven.
+  - Reach: the analysis, worksets, mosaics and measuring on native Windows, while a page polls the job. Docker is not
+    affected. Missed because the Windows checks used about 40 frames.
+  - Proposed fix: the heartbeat in a real OS thread. A helper in `portable.py` gives
+    `eventlet.patcher.original('threading')` when eventlet has patched threads, else the standard module; `run_job`
+    uses it, guarded with `hasattr` for a worker still running the old modules. `STALE_SECONDS` stays, so a worker that
+    really crashed on Windows still shows after 5 minutes.
+  - Not chosen: a longer limit (it only moves the failure); refreshing the heartbeat only on progress writes (steps that
+    report nothing, as the analysis's summary, stay uncovered); yielding to eventlet inside jobs (a green thread could
+    wait for the dataset's lock while another holds it, stopping the worker).
+  - Checks: reproduced first with eventlet 0.41.3 (WebODM 4.0.0's pin on Windows) in a scratch environment; a test in
+    `test_portable.py`, skipped without eventlet; the Django suites on both versions; on native Windows, a workset of
+    over 5 minutes that finishes with its page open. `docs/troubleshooting.md` updated.
+  - Once released: reply on issue 2 and close it (the user: no reply before).
+- **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
+  2026-11-28, 4.1.1 of 2026-12-02; the plugin was tested up to 4.0.0. Issue 2's log shows it loading and analyzing on
+  4.1.0. To look at, from the 4.0.0 to 4.1.1 diff: the plugins' script and stylesheet URLs now carry `?v=<version>`, and
+  the tiler and the 3D page changed. To be planned with the user first.
 - **No macOS testing before the release** (the user, 2026-11-08): "we'll forego any macOS testing needed prior to
   release." WebODM's macOS installer runs it in Docker, so the Linux runs cover it ("Done: Linux, Windows and
   macOS"); Apple Silicon was checked without a Mac.
