@@ -717,7 +717,7 @@ def point(task, cid, tab, lon, lat):
     unit = built.get('unit') or 'C'
     out = {'coordinates': [lon, lat], 'valid': False, 'unit': unit, 'temperature': None, 'frame': None,
            'frame_index': None, 'view_angle': None, 'frame_pixel': None}
-    # The nearest pixel, as rio-tiler 2's COGReader.point read it (WebODM 4.0.0's copy of rio-tiler has none)
+    # The nearest pixel, as rio-tiler 2's COGReader.point read it (WebODM's copy of rio-tiler has none)
     with rasterio.open(raster) as src:
         # Checked first: far from the mosaic, a point may be outside its projection's domain too
         west, south, east, north = inspector._lonlat_bounds(src)

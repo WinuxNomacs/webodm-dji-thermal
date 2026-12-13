@@ -1,5 +1,5 @@
 {
- "about": "WebODM's colour maps hot, rainbow and gray_r, which WebODM 3.3.2's tiler had and 4.0.0's doesn't: 256 colours each (RRGGBBAA, index 0 to 255), from rio-tiler 2.1.2's cmap_data (matplotlib's maps). And bwr, the plugin's own for differences (the mosaic viewer's Intensify tab): blue to white to red, linear, as matplotlib's bwr.",
+ "about": "WebODM's colour maps hot, rainbow and gray_r, which WebODM's tiler had until 4.0.0: 256 colours each (RRGGBBAA, index 0 to 255), from rio-tiler 2.1.2's cmap_data (matplotlib's maps). And bwr, the plugin's own for differences (the mosaic viewer's Intensify tab): blue to white to red, linear, as matplotlib's bwr.",
  "license": [
   "BSD 3-Clause License",
   "",

@@ -46,14 +46,6 @@ def lonlat(col, row):
     return lons[0], lats[0]
 
 
-def stored(polygon):
-    """A polygon (GeoJSON, lon/lat) as a task keeps its crop and extents: GeoJSON in WebODM 4.0.0, GEOS in 3.3.2"""
-    if Task._meta.get_field('crop').get_internal_type() == 'JSONField':
-        return polygon
-    from django.contrib.gis.geos import GEOSGeometry
-    return GEOSGeometry(json.dumps(polygon), srid=4326)
-
-
 def web_mercator_tile(lon, lat, zoom):
     """The map tile (z, x, y) holding a point, the tile's bounds (left, bottom, right, top) and the point (x, y), in
     Web Mercator metres"""
@@ -103,7 +95,7 @@ class TestInspector(BootTestCase):
                                                      {'name': 'alpha', 'description': bands[1]}])
         self.addCleanup(shutil.rmtree, task.task_path(), True)
         # WebODM keeps a crop within the orthophoto's extent
-        task.orthophoto_extent = stored(square(-1, -1, WIDTH, HEIGHT))
+        task.orthophoto_extent = square(-1, -1, WIDTH, HEIGHT)
         task.save()
         path = task.get_asset_download_path('orthophoto.tif')
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -116,7 +108,7 @@ class TestInspector(BootTestCase):
         return task
 
     def crop(self, *corners):
-        self.task.crop = stored(square(*corners))
+        self.task.crop = square(*corners)
         self.task.save()
 
     def url(self, task, what):

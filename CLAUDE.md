@@ -15,18 +15,16 @@ and may be public: nothing private, nothing true only on one machine. Keep it sh
 - **Official plugin rules only** (https://docs.webodm.org/plugin-development-guide): no Django models or
   migrations (data goes in the plugin's data stores), only the `PluginsAPI` hooks and server signals WebODM has,
   no changes to WebODM itself.
-- **WebODM 4.x and later only, from the next release on** (the user, 2026-12-13): 1.5.0 is the last release for 3.x.
-  New work needs neither support for 3.x nor a check on it; the code for it goes in its own phase (plan: "Drop WebODM
-  3.x"), before that release.
-- **What the code still carries for both** (until that phase): 3.3.2 is Python 3.9, Django 2.2, PostGIS, numpy 1.26.2, Pillow 11.3.0, rio-tiler
-  installed; 4.0.0 is Python 3.14, Django 5.2, no GIS (a task's crop is GeoJSON), numpy 2.5.4, Pillow 13.0.0,
-  rio-tiler only as WebODM's trimmed copy (`app.vendor.rio_tiler`). Ruff targets py39. What differs is in
-  `webodm_versions.py`; shapes go through `shapes.py` (GDAL's OGR, WebODM's own; never Django's GEOS, nor a
+- **WebODM 4.0.0 and later only** (the user, 2026-12-13): 1.5.0 is the last release for 3.x, and new work needs neither
+  support for 3.x nor a check on it. It is checked on 4.0.0, the oldest, and on the latest 4.x (4.1.1).
+- **What WebODM 4.0.0 and 4.1.1 give**: Python 3.14 (Ruff targets py314), Django 5.2, no GIS (a task's crop is
+  GeoJSON), numpy 2.5.4, Pillow 13.0.0, rio-tiler only as WebODM's trimmed copy (`app.vendor.rio_tiler`). What may
+  differ between versions is in `webodm_versions.py`; shapes go through `shapes.py` (GDAL's OGR, WebODM's own; never Django's GEOS, nor a
   compiled package of the plugin's: on native Windows a DLL WebODM loaded can't be deleted, so the plugin couldn't
   be removed). WebODM installs a plugin's `requirements.txt` with `pip install -U --target`, dependencies included,
-  so it pins numpy and Pillow per Python with environment markers, at each WebODM's own versions. It installs them when it loads the plugin
+  so it pins numpy and Pillow at WebODM's own versions, one pin per package, without environment markers. It installs them when it loads the plugin
   and the file's md5 changed or a package's name is missing; `Plugin.check_requirements` makes it install them
-  again when they were built for another Python (WebODM upgraded), and removes the old versions' `.dist-info`
+  again when they were built for another Python (WebODM upgraded from 3.x), and removes the old versions' `.dist-info`
   pip leaves behind.
 - **Linux, Windows and macOS**: WebODM runs in Docker on all three (the plugin's Python in its Linux container; the
   macOS installer is a manager for Docker) or from its native Windows installer (the plugin's Python on Windows,
@@ -64,20 +62,20 @@ and may be public: nothing private, nothing true only on one machine. Keep it sh
 ## Dev environment
 
 - `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git), at the commit the pinned
-  image was built from (tag `v4.0.0`), and `ignored/WebODM-3.3.2` a worktree of it at `v3.3.2`
-  (`git -C ignored/WebODM worktree add ../WebODM-3.3.2 v3.3.2`). The dev servers run those checkouts, so a branch
+  image was built from (tag `v4.0.0`), and `ignored/WebODM-4.1.1` a worktree of it at `v4.1.1`
+  (`git -C ignored/WebODM worktree add ../WebODM-4.1.1 v4.1.1`). The dev servers run those checkouts, so a branch
   checked out there is live. `ignored/WebODM-Docs` is https://github.com/WebODM/Docs (the plugin guide), `ignored/WebODM-Plugins` is
   https://github.com/WebODM/WebODM-Plugins (the directory and its guidance).
 - `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.0.0 in dev mode with `dji-thermal/` mounted as
   `/webodm/coreplugins/dji-thermal`, on http://localhost:8002, containers `dt-webapp`, `dt-worker`, `dt-db`,
   `dt-broker`, `dt-node-odx-1`, project and volumes `webodm-dji-thermal`, so it runs beside another WebODM (port
-  8000 or 8001). `DT_WEBODM=3.3.2 dev/webodm.sh ...` runs 3.3.2 alike on http://localhost:8003, containers `dt3-*`,
-  project and volumes `webodm-dji-thermal-3`. Each version's images are pinned by digest in `dev/webodm.sh` (a
+  8000 or 8001). `DT_WEBODM=4.1.1 dev/webodm.sh ...` runs 4.1.1 alike on http://localhost:8003, containers `dt41-*`,
+  project and volumes `webodm-dji-thermal-41`. Each version's images are pinned by digest in `dev/webodm.sh` (a
   local `webodm/webodm_webapp:latest` tag may be a fork's build).
 - The first start runs WebODM's dev setup (migrations, npm, webpack) for several minutes before the server
   answers.
-- Host tools: `uv venv --python 3.9 .venv && uv pip install -r requirements-dev.txt` (Django, DRF, numpy, Pillow
-  as on 3.3.2, for the IDE, Ruff); `npm ci` (Jest, ESLint, Playwright). VSCode: interpreter `.venv`, `ignored/WebODM` on
+- Host tools: `uv venv --python 3.14 .venv && uv pip install -r requirements-dev.txt` (Django, DRF, numpy, Pillow
+  as on 4.x, for the IDE, Ruff); `npm ci` (Jest, ESLint, Playwright). VSCode: interpreter `.venv`, `ignored/WebODM` on
   Pylance's extra paths (local `.vscode/settings.json`).
 
 ## Tests and checks
@@ -87,8 +85,8 @@ The `test`, `live-check`, `release-check` and `docs` skills in `.claude/skills` 
 - Django: `docker exec -w /webodm dt-webapp python manage.py test --noinput coreplugins.dji-thermal.tests.test_converter coreplugins.dji-thermal.tests.test_api coreplugins.dji-thermal.tests.test_sdk coreplugins.dji-thermal.tests.test_analyzer coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable`. The tests'
   images come from `DT_SAMPLES_DIR` and `DT_FLIGHT_DIR`, DJI's SDK zip from `DT_SDK_ZIP` (`.env`, untracked);
   never commit an image (but the docs' screenshots) or DJI's files. Each run installs `requirements.txt` afresh in WebODM's test media
-  folder, so the tests use the pinned dji-thermal-cli. They run in `dt-webapp` (4.0.0); `dt3-webapp`
-  (3.3.2) is no longer needed before a merge. One run at a time per stack: a stack's runs share its test database (the two stacks'
+  folder, so the tests use the pinned dji-thermal-cli. Before a merge they run in `dt-webapp` (4.0.0) and
+  `dt41-webapp` (4.1.1). One run at a time per stack: a stack's runs share its test database (the two stacks'
   are separate).
 - Jest: `npm test` at the repo root (jsdom, babel-jest; Babel's settings in `package.json`). ESLint: `npm run lint
   -- dji-thermal` (`public/main.js` is ES5; `public/thermal/` is JSX and ES modules, built by WebODM's webpack
@@ -99,7 +97,7 @@ The `test`, `live-check`, `release-check` and `docs` skills in `.claude/skills` 
 - Live checks: headless Playwright (Node) against http://localhost:8002 with a dev account from the user, read
   only unless the check must write (the `live-check` skill). A bug in what a page draws is confirmed there, from the
   requests the page makes: the viewers and the Inspector colour temperatures in the browser (`recolour.js`), so a
-  tile WebODM refuses when asked directly (4.0.0's tiler lacks `hot`, `rainbow`, `gray_r`) may never be requested.
+  tile WebODM refuses when asked directly (4.x's tiler lacks `hot`, `rainbow`, `gray_r`) may never be requested.
   Switching branches here reloads the dev server; wait for `/login/` to answer before checking.
 - The worker (`dt-worker`) keeps the plugin's Python as it was when it started: after changing it, it runs old code,
   and WebODM's `run_function_async` sends a function's lines from the changed file (a `KeyError` naming the

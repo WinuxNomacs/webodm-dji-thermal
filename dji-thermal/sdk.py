@@ -224,7 +224,7 @@ def install(zip_path, zip_name='', user=''):
         found = check(stage)
         info = {'sdk_version': found['sdk_version'], 'api_revisions': found['api_revisions'],
                 'checked_with': found['measured'], 'zip': os.path.basename(zip_name or zip_path),
-                'installed_at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+                'installed_at': datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'),
                 'installed_by': user}
         with open(os.path.join(stage, INFO_FILE), 'w') as f:
             json.dump(info, f, indent=2)

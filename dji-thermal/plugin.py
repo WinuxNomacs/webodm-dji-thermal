@@ -17,7 +17,7 @@ TASK = r'projects/(?P<project_pk>\d+)/tasks/(?P<pk>[^/.]+)'
 
 class Plugin(PluginBase):
     def check_requirements(self):
-        # Packages installed for another Python (WebODM upgraded from 3.x to 4.0.0): without the file of what was
+        # Packages installed for another Python (WebODM upgraded from 3.x to 4.x): without the file of what was
         # installed, WebODM installs them again for this one (see converter)
         packages = self.get_python_packages_path()
         if converter.built_for_another_python(packages):

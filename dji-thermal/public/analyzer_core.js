@@ -699,7 +699,7 @@
     }
 
     // Where WebODM's task options dialog (a task's Options > Edit) lists the ODM options the plugin suggests: the
-    // section, and the subsection when the section shows them (WebODM 3.3.2's EditPresetDialog.jsx, OPTION_GROUP_MAP)
+    // section, and the subsection when the section shows them (WebODM 4.1.1's EditPresetDialog.jsx, OPTION_GROUP_MAP)
     var WEBODM_SECTIONS = {
         "radiometric-calibration": "Input & Preprocessing › Multispectral",
         "auto-boundary": "Bounds & Cropping",
