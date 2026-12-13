@@ -36,17 +36,19 @@ def texels(name, width, height):
     return values.astype(np.float32)
 
 
-def jpeg(width, height):
+def jpeg(width, height, grey=None):
     buf = io.BytesIO()
-    Image.new('L', (width, height), 128).save(buf, 'JPEG')
+    image = Image.new('L', (width, height), 128) if grey is None else Image.fromarray(grey)
+    image.save(buf, 'JPEG', quality=90)
     return buf.getvalue()
 
 
-def glb(sizes):
-    """A GLB as ODX's: its materials each a base colour texture, a JPEG of the size given, in that order"""
+def glb(sizes, greys=None):
+    """A GLB as ODX's: its materials each a base colour texture, a JPEG of the size given, in that order, plain grey or
+    as given (arrays)"""
     binary, views, images, textures, materials = b'', [], [], [], []
-    for width, height in sizes:
-        data = jpeg(width, height)
+    for i, (width, height) in enumerate(sizes):
+        data = jpeg(width, height, greys and greys[i])
         data += b'\0' * (-len(data) % 4)
         views.append({'buffer': 0, 'byteOffset': len(binary), 'byteLength': len(data)})
         binary += data
@@ -84,7 +86,7 @@ class TestModel3D(BootTestCase):
         self.client.login(username="testuser", password="test1234")
         self.task = self.model_task()
 
-    def model_task(self, bands=('lwir', None), materials=MATERIALS, glb_sizes=None, rgb=False):
+    def model_task(self, bands=('lwir', None), materials=MATERIALS, glb_sizes=None, rgb=False, texture=None):
         task = Task.objects.create(project=self.project, name="Model", available_assets=['orthophoto.tif', 'textured_model.glb'],
                                    orthophoto_bands=[{'name': 'gray', 'description': bands[0]},
                                                      {'name': 'alpha', 'description': bands[1]}])
@@ -106,7 +108,7 @@ class TestModel3D(BootTestCase):
             for name, w, h in sorted(materials):
                 f.write('newmtl {0}\nKd 1 1 1\nmap_Kd odm_textured_model_geo_{0}_map_Kd.tif\n'.format(name))
                 write_texture(os.path.join(folder, 'odm_textured_model_geo_{}_map_Kd.tif'.format(name)),
-                              texels(name, w, h), *((3, 'uint8') if rgb else ()))
+                              texels(name, w, h) if texture is None else texture, *((3, 'uint8') if rgb else ()))
         return task
 
     def url(self, task, what=""):
@@ -168,6 +170,39 @@ class TestModel3D(BootTestCase):
         colder[colder != model3d.EMPTY] -= 30
         write_texture(os.path.join(folder, 'odm_textured_model_geo_material0000_map_Kd.tif'), colder)
         self.assertAlmostEqual(self.client.get(self.url(self.task)).data['range']['min'], -20.0, places=4)
+
+    def stretched(self, values, low, high):
+        """Temperatures as ODX's grey: low to high over 0 to 255"""
+        return np.clip(np.around((values - low) * 255.0 / (high - low)), 0, 255).astype(np.uint8)
+
+    def grey_task(self, scales):
+        """A task whose model has two textures of 64 by 64 with a patch from 12 to 33 °C, each stretched over its scale"""
+        rows, cols = np.mgrid[0:64, 0:64]
+        values = (12.0 + cols / 3 + rows / 100).astype(np.float32)
+        values[:, 56:] = model3d.EMPTY
+        materials = [(name, 64, 64) for name, _, _ in MATERIALS]
+        task = self.model_task(materials=materials, texture=values)
+        path = task.get_asset_download_path('textured_model.glb')
+        with open(path, 'wb') as f:
+            f.write(glb([(64, 64)] * 2, [self.stretched(values, *scale) for scale in scales]))
+        return task
+
+    def test_says_the_temperatures_the_glbs_grey_stands_for(self):
+        # A stray cold texel and a hot one stretch the scale well beyond the temperatures
+        grey = self.client.get(self.url(self.grey_task([(-49.5, 70.0)] * 2))).data['grey']
+        self.assertAlmostEqual(grey['low'], -49.5, delta=0.5)
+        self.assertAlmostEqual(grey['high'], 70.0, delta=0.5)
+
+    def test_says_no_scale_for_greys_that_are_not_the_temperatures_on_one(self):
+        self.assertIsNone(self.client.get(self.url(self.grey_task([(0.0, 40.0), (-200.0, 90.0)]))).data['grey'])
+        self.assertIsNone(self.client.get(self.url(self.task)).data['grey'])       # plain grey
+
+    def test_a_description_kept_before_the_grey_scale_is_made_again(self):
+        task = self.grey_task([(0.0, 40.0)] * 2)
+        kept = model3d.describe(task)
+        path = model3d.datasets.data_path(task, model3d.CACHE_FILE)
+        model3d.datasets.write_json(path, {k: v for k, v in kept.items() if k != 'grey'})
+        self.assertEqual(model3d.describe(task)['grey'], kept['grey'])
 
     def test_refuses_a_model_whose_textures_are_not_temperatures(self):
         rgb = self.model_task(rgb=True)

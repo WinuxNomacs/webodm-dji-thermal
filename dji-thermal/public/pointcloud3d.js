@@ -89,6 +89,15 @@
             attr.needsUpdate = true;
         }
 
+        // A node Potree dropped (its memory is for the nodes in view): it makes another geometry when it comes back
+        function forget(e) {
+            var state = e.target.__dtCloud;
+            e.target.removeEventListener("dispose", forget);
+            if (!state) return;
+            delete pending[state.id];
+            nodes = nodes.filter(function (s) { return s !== state; });
+        }
+
         // The nodes Potree shows now that haven't been sent yet, sent to the worker
         function tick() {
             var pc = cloud();
@@ -100,6 +109,7 @@
                 g.__dtCloud = state;
                 pending[id] = state;
                 nodes.push(state);
+                if (g.addEventListener) g.addEventListener("dispose", forget);
                 worker.postMessage({type: "node", id: id, positions: Float32Array.from(g.attributes.position.array),
                                     matrix: nodeMatrix(pc, node.sceneNode)});
             });
@@ -161,6 +171,7 @@
                     var attr = state.geometry.attributes.rgba;
                     if (attr) { attr.array.set(state.original); attr.needsUpdate = true; }
                     delete state.geometry.__dtCloud;
+                    if (state.geometry.removeEventListener) state.geometry.removeEventListener("dispose", forget);
                 });
                 nodes = [];
             }

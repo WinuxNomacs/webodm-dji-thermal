@@ -24,6 +24,7 @@ SHARPEN_LIMITS = (0.0, 5.0)
 CURVE_SAMPLES = 65
 ISOTHERM_MODES = ('above', 'below', 'between')
 VALUE_CODES = 65535       # a value tile's codes run from 0 to this, a tile's lowest value to its highest
+PNG_ROWS = 512            # rows of values encoded at once (value_png)
 
 
 def js_round(x):
@@ -154,9 +155,11 @@ def value_png(values, flags=None):
     has = np.isfinite(v)
     offset, top = (float(v[has].min()), float(v[has].max())) if has.any() else (0.0, 0.0)
     step = (top - offset) / VALUE_CODES if top > offset else 1.0
-    code = js_round((np.where(has, v, offset) - offset) / step).astype(np.uint16)
     out = np.zeros(v.shape + (4,), np.uint8)
-    out[..., 0], out[..., 1] = code >> 8, code & 255
+    for row in range(0, v.shape[0], PNG_ROWS):      # some rows at a time: a 3D model's texture has 16 million values
+        rows = slice(row, row + PNG_ROWS)
+        code = js_round((np.where(has[rows], v[rows], offset) - offset) / step).astype(np.uint16)
+        out[rows, :, 0], out[rows, :, 1] = code >> 8, code & 255
     if flags is not None:
         out[..., 2] = flags
     out[..., 3] = np.where(has, 255, 0)

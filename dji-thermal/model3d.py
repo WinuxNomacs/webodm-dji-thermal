@@ -14,6 +14,10 @@ than coloured wrongly.
 
 The space between a texture's patches is exactly 0.0 (mvs-texturing's fill), which no measured temperature is in
 practice (a texel's value went through seam levelling): it holds no temperature (EMPTY).
+
+WebODM 4.1 streams the GLB in pieces, their textures packed anew from its grey JPEGs: those can't be swapped for the
+temperatures', so the browser turns their grey into a palette's colours, which takes the temperatures grey 0 and 255
+stand for (grey_scale).
 """
 import contextlib
 import hashlib
@@ -28,6 +32,8 @@ GLB_ASSET = 'textured_model.glb'
 EMPTY = 0.0                     # a texture's fill between patches, no temperature
 PERCENTILES = (2, 98)           # Auto's range, as the 2D colour scale's
 STATS_SAMPLES = 4_000_000       # texels the range is computed from, at most (evenly spread over the textures)
+GREY_OUTLIER = 4                # greys off the line, beyond which a texel is a patch's edge (JPEG blends it with the fill)
+GREY_ERROR = 2                  # greys the GLB's may be off the temperatures', in the median, to be one scale's
 CACHE_FILE = 'model3d.json'     # in the task's thermal/ folder: the model's description, by its version
 VALUES_DIR = 'model3d'          # beside it: each material's value tile, by the model's version (material_values)
 # The description's layout: a change to it (or to how it's computed) is a new version of every model's
@@ -76,8 +82,8 @@ def mtl_textures(mtl_path):
     return out
 
 
-def glb_image_sizes(glb):
-    """The (width, height) of each of a GLB's materials' base colour images, in its materials' order"""
+def glb_images(glb):
+    """Each of a GLB's materials' base colour images (PIL's, opened and not decoded yet), in its materials' order"""
     import io
 
     from PIL import Image
@@ -90,7 +96,6 @@ def glb_image_sizes(glb):
             raise NotThermalModel("The 3D model's GLB has no JSON chunk")
         gltf = json.loads(f.read(length))
         binary_at = 20 + length + 8
-        sizes = []
         for material in gltf.get('materials') or []:
             info = (material.get('pbrMetallicRoughness') or {}).get('baseColorTexture')
             if info is None:
@@ -99,8 +104,7 @@ def glb_image_sizes(glb):
             view = gltf['bufferViews'][image['bufferView']]
             f.seek(binary_at + view.get('byteOffset', 0))
             with Image.open(io.BytesIO(f.read(view['byteLength']))) as im:
-                sizes.append(im.size)
-    return sizes
+                yield im
 
 
 def textures(task):
@@ -120,7 +124,7 @@ def textures(task):
     if not os.path.isfile(mtl):
         raise NotThermalModel("The 3D model's material library isn't there")
     maps = mtl_textures(mtl)
-    sizes = glb_image_sizes(glb)
+    sizes = [im.size for im in glb_images(glb)]
     if len(sizes) != len(order):
         raise NotThermalModel("The 3D model's GLB and OBJ don't have the same materials")
     out = []
@@ -180,11 +184,36 @@ def read_texture(path):
     return values
 
 
+def grey_scale(greys, values):
+    """
+    The temperatures (°C) the GLB's grey 0 and 255 stand for, {low, high}, from texels' greys and temperatures (arrays
+    of the same length): ODX stretches its textures' whole range over the greys, the fill's 0.0 and any stray texel
+    included. Fitted, as how it does so is its own; None when the greys aren't the temperatures on one scale.
+    """
+    import numpy as np
+
+    greys, values = np.asarray(greys, np.float64), np.asarray(values, np.float64)
+    for _ in range(2):
+        if len(values) < 2 or values.std() == 0:
+            return None
+        # The greys from the temperatures, which are exact: the JPEG's noise is the greys'
+        slope = ((values - values.mean()) * (greys - greys.mean())).mean() / values.var()
+        start = greys.mean() - slope * values.mean()
+        off = np.abs(greys - start - slope * values)
+        near = off <= GREY_OUTLIER
+        if slope <= 0 or np.median(off) > GREY_OUTLIER:
+            return None
+        greys, values = greys[near], values[near]
+    if np.median(off) > GREY_ERROR:
+        return None
+    return {'low': float(-start / slope), 'high': float((255 - start) / slope)}
+
+
 def describe(task):
     """
     What the 3D Inspector needs of a task's model: {version, materials: [{name, width, height}], range: {min, max, low,
-    high} (°C: the coldest and hottest texels and Auto's 2nd and 98th percentiles), unit: 'C'}; kept in the task's
-    thermal/ folder by version, as computing the range reads every texture
+    high} (°C: the coldest and hottest texels and Auto's 2nd and 98th percentiles), grey: {low, high} (grey_scale's) or
+    None, unit: 'C'}; kept in the task's thermal/ folder by version, as computing the range reads every texture
     :raises NotThermalModel: the task's orthophoto isn't thermal, or its model doesn't hold temperatures
     """
     import numpy as np
@@ -194,26 +223,29 @@ def describe(task):
     current = version(task)
     cache = datasets.data_path(task, CACHE_FILE)
     kept = datasets.read_json(cache, {})
-    if kept.get('version') == current and current is not None:
+    if kept.get('version') == current and current is not None and 'grey' in kept:
         return kept
     found = textures(task)
     total = sum(t['width'] * t['height'] for t in found)
     stride = max(1, int(np.ceil(np.sqrt(total / STATS_SAMPLES))))
-    samples, low, high = [], np.inf, -np.inf
-    for t in found:
+    samples, greys, low, high = [], [], np.inf, -np.inf
+    for t, image in zip(found, glb_images(glb_path(task))):
         values = read_texture(t['path'])
         has = np.isfinite(values)
         if has.any():
             low, high = min(low, float(values[has].min())), max(high, float(values[has].max()))
         sample = values[::stride, ::stride]
-        samples.append(sample[np.isfinite(sample)])
+        has = np.isfinite(sample)
+        samples.append(sample[has])
+        greys.append(np.asarray(image.convert('L'))[::stride, ::stride][has])
     sampled = np.concatenate(samples) if samples else np.array([])
     if not np.isfinite(low) or not len(sampled):
         raise NotThermalModel("The 3D model's textures hold no temperatures")
     p_low, p_high = (float(v) for v in np.percentile(sampled, PERCENTILES))
     out = {'version': current, 'unit': 'C',
            'materials': [{'name': t['name'], 'width': t['width'], 'height': t['height']} for t in found],
-           'range': {'min': low, 'max': high, 'low': p_low, 'high': p_high}}
+           'range': {'min': low, 'max': high, 'low': p_low, 'high': p_high},
+           'grey': grey_scale(np.concatenate(greys), sampled)}
     try:
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         datasets.write_json(cache, out)

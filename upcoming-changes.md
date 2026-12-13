@@ -7,7 +7,7 @@
   4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
-  2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
+  2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows, V4 wrong or
   missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
 - **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
   finishes with its page open (with the release's other Windows checks). Once released: reply on issue 2 and close it
@@ -30,6 +30,18 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **V2: the 3D page on WebODM 4.1.x** (`model-3d-41`) — 2026-12-13, built. The streamed model is coloured by a material
+  that looks each piece's grey up in the palette (`model3d.js` `streamMaterial`), over the temperatures grey 0 and 255
+  stand for, fitted on the server from the GLB (`model3d.py` `grey_scale`: within 0.02 °C of ODX's own formula on the
+  six models here); the panel says how far apart the shades are. Readings are the same streamed, with the GLB 4.1
+  falls back to, and exact. V2-2: the cloud's parts are forgotten when Potree disposes of them. V2-3 and V2-5: failed
+  requests are tried again (after 1 and 4 s), and said; a palette that can't be loaded no longer loses the Inspector.
+  V2-4: the label reads the pointer's last position. V2-5: the panel and the photos window sit left of WebODM's Layer
+  List and Action history, as far as the view is wide enough; its Settings window, like a dialog, stays over them. V2-6:
+  a 4096 px texture is encoded with 95 MB instead of 275 (3.4 s, not 7.8), two at a time instead of six; phones still
+  get the full size, which exact readings need. Tests: `tests/test_model3d.py`, `model3d.test.js`,
+  `pointcloud3d.test.js`, `inspector3d.test.js`. Checked live on 4.1.1 (streamed, and with streaming refused; 1400, 900
+  and 390 px wide) and on 4.0.0.
 - **Drop WebODM 3.x** (`drop-webodm-3`; the user, 2026-12-13: "With the next release we stop supporting WebODM version
   3.*.* and only carry 4.*.*+ versions going forward") — 2026-12-13, built. `webodmMinVersion` 4.0.0; gone: the
   installed rio-tiler, GEOS crops (`shapes.from_wkt`), the pins and environment markers for Python under 3.14. Kept:
@@ -3644,11 +3656,13 @@ each before fixing it, and see its test fail first.
 - V1-7 [C] `upload.js` `uploadOtherPhotos` reports no progress: the bar rests at 100% while the RGB photos upload.
 - V1-8 "Use for parent task" clears the task before it knows the TIFFs can be linked (`conversion_tasks.clear_parent`).
 
-**V2. The 3D page on WebODM 4.1.x**
+**V2. The 3D page on WebODM 4.1.x** (built 2026-12-13, see Done)
 - Decided (the user, 2026-12-13): first research whether the streamed model's pieces can be coloured, and make sure it is
   viable (a later WebODM change breaking it is accepted: its maintainer wants the streaming to work for plugins). If
   it can't work as it is, the user asks the maintainer for a change; only otherwise the plugin's own copy of the model,
   discussed first.
+- **Decided (the user, 2026-12-13): coloured pieces only**, not the exact copy in their place. Hover, pins and ΔT read
+  the exact temperatures; the Inspector says how coarse the colours are.
 - Researched (2026-12-13, live on 4.1.1 with a copy of the HomerunObliqueII task): **the pieces can be coloured as
   WebODM is**, nothing to ask its maintainer.
   - How: `NXTObject` (found in the scene by `isNXTObject`) has a public `material` setter: it gives every piece a

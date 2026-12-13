@@ -11,6 +11,12 @@ Open the task's 3D view from the dashboard (**3D Model**), or with **3D** on its
 palette (the one the 2D map uses), or else in the palette chosen for the task in DJI Thermal Task. Its colours come
 from the temperatures the model's textures hold, not from the grey ODM draws them in.
 
+WebODM 4.1 and later stream the model in pieces, which hold only that grey, in 255 shades. The plugin colours the
+pieces from it, so the colours come in steps of 0.2 to 0.6 °C (on the models measured; the panel gives yours), and
+where textures were shrunk for streaming they can be further off, at edges most of all. In the usual colour scale it
+looks the same; in a scale of a few degrees it looks blocky, and Sharpening isn't drawn. **The temperatures you read
+are exact all the same**: Hover, ΔT and Pin read the model's own temperatures, never its colours.
+
 Press the thermometer button at the bottom right, beside **Share**, to open the 3D Thermal Inspector. The button is
 only on tasks whose model holds temperatures: an RGB task's 3D view has none.
 
@@ -53,7 +59,8 @@ temperatures:
   temperatures.
 - **Isotherm**: paints the temperatures above, below or between limits over the model and the point cloud. It's shared
   with the task's 2D map.
-- **Legend**: at the view's bottom left; drag the panel by its heading, or the legend, to move them.
+- **Legend**: at the view's bottom left; drag the panel by its heading, or the legend, to move them. The panel makes
+  room for WebODM 4.1's Layer List and Action history when they open.
 - **Manual Corrections**: correct the temperatures for another emissivity and reflected temperature, as on the map
   ([section 8](quickstart-inspector.md#8-correcting-for-another-emissivity)).
 

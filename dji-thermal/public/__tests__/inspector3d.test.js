@@ -44,13 +44,13 @@ async function page(opts = {}) {
     // The 3D view: 200 by 200 px from the page's corner, so the pointer at (150, 50) is ndc (0.5, 0.5)
     canvas.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 200});
     area.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 200});
-    Object.defineProperty(area, "clientWidth", {value: 200});
+    Object.defineProperty(area, "clientWidth", {value: 200, configurable: true});
     Object.defineProperty(area, "clientHeight", {value: 200});
     // The point cloud, shown when the model isn't
     const pointcloud = {visible: opts.shown === false, visibleNodes: []};
     const viewer = {renderArea: area, renderer: {domElement: canvas}, scene: {getActiveCamera: () => ({}), view: {lookAt: jest.fn()}, pointclouds: [pointcloud]}};
     const source = {ready: Promise.resolve(opts.description || DESCRIPTION), loaded: () => true, shown: jest.fn(() => opts.shown !== false),
-                    meshes: () => Promise.resolve([{isMesh: true}]), values: () => Promise.resolve(), materialIndexOf: () => 0,
+                    meshes: opts.meshes || (() => Promise.resolve([{isMesh: true}])), coarse: () => opts.coarse || null, values: () => Promise.resolve(), materialIndexOf: () => 0,
                     restyle: jest.fn(), plain: jest.fn(), detach: jest.fn(),
                     reading: (hit) => (hit.point.x >= 0 ? {valid: true, temperature: hit.point.x, reason: null} : {valid: false, temperature: null, reason: "nodata"})};
     jest.spyOn(Model3D, "source").mockReturnValue(source);
@@ -61,11 +61,12 @@ async function page(opts = {}) {
     jest.spyOn(MeshIndex, "build").mockReturnValue(index);
     // The model is the plane z = 0 where x and y are within 90; a saved pin far away isn't on it
     jest.spyOn(MeshIndex, "raycast").mockImplementation((idx, o) => (Math.abs(o.x) <= 90 && Math.abs(o.y) <= 90 ? {point: {x: o.x, y: o.y, z: 0}} : null));
-    const timers = [];
+    const timers = [], frames = [];
+    const nextFrame = () => frames.splice(0).forEach((fn) => fn());
     const saved = jest.fn();
     const fetchFn = jest.fn((url) => {
         if (url.endsWith("/display")) return json(DISPLAY);
-        if (url.indexOf("/inspector/palette?name=") !== -1) return json({color_map: COLORS});
+        if (url.indexOf("/inspector/palette?name=") !== -1) return opts.paletteFails ? Promise.reject(new TypeError("Failed to fetch")) : json({color_map: COLORS});
         if (url.endsWith("/inspector/model/saved")) return json({pins: opts.saved || []});
         if (url.indexOf("/inspector/model/frames?") !== -1) return json(opts.frames || {frames: [], workset: null});
         return json({}, false);
@@ -80,7 +81,7 @@ async function page(opts = {}) {
     const inspector = await Inspector3D.create(viewer, {
         fetchFn, storage, THREE, Potree, Worker, scriptUrl: (name) => "/plugins/dji-thermal/" + name,
         path: opts.path || "/3d/project/1/task/x/", save: saved,
-        setTimeout: (fn) => { timers.push(fn); return timers.length; }, requestAnimationFrame: () => 0,
+        setTimeout: (fn) => { timers.push(fn); return timers.length; }, requestAnimationFrame: (fn) => { frames.push(fn); return 0; },
         download: (name, text) => downloads.push({name, text})
     });
     const run = () => { while (timers.length) timers.shift()(); };
@@ -93,7 +94,7 @@ async function page(opts = {}) {
         if (el.type === "checkbox") el.checked = value; else el.value = value;
         el.dispatchEvent(new Event("change", {bubbles: true}));
     };
-    return {inspector, viewer, area, source, fetchFn, storage, saved, downloads, run, panel, pointer, click, act, change, workers};
+    return {inspector, viewer, area, source, fetchFn, storage, saved, downloads, run, nextFrame, panel, pointer, click, act, change, workers};
 }
 
 beforeEach(() => { window.localStorage.setItem("unit_system", "metric"); });
@@ -126,7 +127,128 @@ describe("opening", () => {
     });
 });
 
+describe("a panel the user dragged", () => {
+    // Where the panel is unmoved, in a view 600 wide: moved by its translate, as a browser lays it out
+    const placed = (p, at) => {
+        p.area.getBoundingClientRect = () => ({left: 0, top: 0, right: 600, bottom: 600, width: 600, height: 600});
+        p.panel().getBoundingClientRect = () => {
+            const x = Number((/translate\((-?\d+)px/.exec(p.panel().style.transform) || [0, 0])[1]);
+            return {left: at.left + x, top: 60, width: 280, height: 300, right: at.left + x + 280, bottom: 360};
+        };
+    };
+    const dragged = async () => {
+        const p = await page(), at = {left: 312};
+        p.inspector.toggle();
+        placed(p, at);
+        p.nextFrame();
+        const press = (el, type, x) => el.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true}), {clientX: x, clientY: 70, button: 0}));
+        press(p.panel().querySelector(".dt-inspector-head"), "pointerdown", 400);
+        press(document, "pointermove", 150);
+        press(document, "pointerup", 150);
+        expect(p.panel().getBoundingClientRect().left).toBe(62);
+        return {p, at};
+    };
+
+    test("stays in the view when WebODM's Layer List opens and pushes it left", async () => {
+        const {p, at} = await dragged();
+        const list = document.createElement("div");
+        list.className = "mv-panel";
+        document.body.appendChild(list);
+        at.left = 0;
+        p.nextFrame();
+        expect(p.panel().getBoundingClientRect().left).toBe(0);
+        list.remove();
+    });
+
+    test("stays in the view when the window narrows", async () => {
+        const {p, at} = await dragged();
+        Object.defineProperty(p.area, "clientWidth", {value: 400, configurable: true});
+        at.left = 112;
+        p.nextFrame();
+        expect(p.panel().getBoundingClientRect().left).toBe(0);
+    });
+});
+
+describe("opening when something fails", () => {
+    test("a palette that can't be loaded leaves the Inspector, and says so", async () => {
+        const p = await page({paletteFails: true});
+        p.inspector.toggle();
+        expect(p.panel().hidden).toBe(false);
+        expect(p.panel().textContent).toMatch(/This palette couldn't be loaded/);
+        expect(p.area.querySelector(".dt-inspector3d-legend").hidden).toBe(true);
+    });
+
+    test("a model that can't be loaded is said so where it's read, and tried again when the panel is opened", async () => {
+        const meshes = jest.fn(() => Promise.resolve([]));
+        const p = await page({meshes});
+        p.inspector.toggle();
+        await flush();
+        const asked = meshes.mock.calls.length;
+        p.pointer("pointermove", 150, 50);
+        p.run();
+        expect(p.panel().querySelector(".dt-inspector-readout").textContent).toMatch(/The model couldn't be loaded/);
+        expect(meshes).toHaveBeenCalledTimes(asked);
+        meshes.mockImplementation(() => Promise.resolve([{isMesh: true}]));
+        p.inspector.toggle();
+        p.inspector.toggle();
+        await flush();
+        p.run();
+        p.pointer("pointermove", 150, 50);
+        p.run();
+        expect(p.panel().querySelector(".dt-inspector-temp").textContent).toBe("50.00 °C");
+    });
+});
+
+describe("a model WebODM streams", () => {
+    test("is said to be coloured in steps, in the user's unit, and read exactly", async () => {
+        const p = await page({coarse: {step: 0.47}});
+        p.inspector.toggle();
+        p.nextFrame();
+        expect(p.panel().querySelector(".dt-inspector3d-coarse").textContent).toMatch(/0\.47 °C apart.*exact/);
+        expect(p.area.querySelector(".dt-inspector3d-legend").hidden).toBe(false);
+        p.change("palette", Inspector.PLAIN);
+        expect(p.panel().querySelector(".dt-inspector3d-coarse")).toBeNull();
+    });
+
+    test("has no legend beside it when it can't be coloured", async () => {
+        const p = await page({coarse: {step: null}});
+        p.inspector.toggle();
+        p.nextFrame();
+        expect(p.panel().querySelector(".dt-inspector3d-coarse").textContent).toMatch(/can't be coloured/);
+        expect(p.area.querySelector(".dt-inspector3d-legend").hidden).toBe(true);
+    });
+
+    test("one drawn from its exact temperatures says nothing of it", async () => {
+        const p = await page();
+        p.inspector.toggle();
+        p.nextFrame();
+        expect(p.panel().querySelector(".dt-inspector3d-coarse")).toBeNull();
+    });
+});
+
 describe("reading the model", () => {
+    test("reads where the pointer rests, not where it was when it started to move", async () => {
+        const p = await page();
+        p.inspector.toggle();
+        await flush();
+        p.run();
+        p.pointer("pointermove", 110, 50);
+        p.pointer("pointermove", 150, 50);
+        p.run();
+        expect(p.panel().querySelector(".dt-inspector-temp").textContent).toBe("50.00 °C");
+    });
+
+    test("shows no temperature beside a pointer that left the view", async () => {
+        const p = await page();
+        p.inspector.toggle();
+        await flush();
+        p.run();
+        p.pointer("pointermove", 150, 50);
+        p.pointer("pointerleave", 250, 50);
+        p.run();
+        expect(p.area.querySelector(".dt-inspector-cursor").style.display).toBe("none");
+    });
+
     test("hovering says the temperature under the pointer in the panel and beside it", async () => {
         const p = await page();
         p.inspector.toggle();
