@@ -21,9 +21,21 @@
     report nothing, as the analysis's summary, stay uncovered); yielding to eventlet inside jobs (a green thread could
     wait for the dataset's lock while another holds it, stopping the worker).
   - Checks: reproduced first with eventlet 0.41.3 (WebODM 4.0.0's pin on Windows) in a scratch environment; a test in
-    `test_portable.py`, skipped without eventlet; the Django suites on both versions; on native Windows, a workset of
+    `test_portable.py`, skipped without eventlet; the Django suite on 4.x; on native Windows, a workset of
     over 5 minutes that finishes with its page open. `docs/troubleshooting.md` updated.
   - Once released: reply on issue 2 and close it (the user: no reply before).
+- **Drop WebODM 3.x** (the user, 2026-12-13: "With the next release we stop supporting WebODM version 3.*.* and only
+  carry 4.*.*+ versions going forward"): must be done before the next release, whichever it is; 1.5.0 is the last for
+  3.x. To be planned with the user first. What it touches:
+  - `manifest.json` `webodmMinVersion` 4.0.0. Read in 3.3.2's code: its plugin browser then shows "Requires WebODM
+    4.0.0" for the plugin, and a zip installed by hand isn't loaded (a warning in the log), so a 3.x user must stay on
+    1.5.0, from the GitHub releases: the README, `docs/installing.md` and the changelog say so.
+  - Code: `webodm_versions.py` (the installed rio-tiler, a GEOS crop), `requirements.txt`'s pins for Python under 3.14,
+    the tests' GEOS crops. Kept: `converter.built_for_another_python` (a user upgrading WebODM from 3.x to 4.x needs
+    it) and `colormaps.json` (4.x's tiler lacks those maps).
+  - Tools: `ruff.toml` and the `.venv` on Python 3.14, `requirements-dev.txt` at 4.x's versions, `dev/webodm.sh`'s 3.3.2
+    stack (its volumes deleted only if the user agrees), the `test` skill, `CLAUDE.md`.
+  - Docs: `README.md`, `docs/installing.md`, `docs/troubleshooting.md` (3.3.2's Windows entry), `docs/developing.md`.
 - **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
   2026-11-28, 4.1.1 of 2026-12-02; the plugin was tested up to 4.0.0. Issue 2's log shows it loading and analyzing on
   4.1.0. To look at, from the 4.0.0 to 4.1.1 diff: the plugins' script and stylesheet URLs now carry `?v=<version>`, and

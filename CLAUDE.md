@@ -15,7 +15,10 @@ and may be public: nothing private, nothing true only on one machine. Keep it sh
 - **Official plugin rules only** (https://docs.webodm.org/plugin-development-guide): no Django models or
   migrations (data goes in the plugin's data stores), only the `PluginsAPI` hooks and server signals WebODM has,
   no changes to WebODM itself.
-- **WebODM 3.3.2 and 4.0.0 both**: 3.3.2 is Python 3.9, Django 2.2, PostGIS, numpy 1.26.2, Pillow 11.3.0, rio-tiler
+- **WebODM 4.x and later only, from the next release on** (the user, 2026-12-13): 1.5.0 is the last release for 3.x.
+  New work needs neither support for 3.x nor a check on it; the code for it goes in its own phase (plan: "Drop WebODM
+  3.x"), before that release.
+- **What the code still carries for both** (until that phase): 3.3.2 is Python 3.9, Django 2.2, PostGIS, numpy 1.26.2, Pillow 11.3.0, rio-tiler
   installed; 4.0.0 is Python 3.14, Django 5.2, no GIS (a task's crop is GeoJSON), numpy 2.5.4, Pillow 13.0.0,
   rio-tiler only as WebODM's trimmed copy (`app.vendor.rio_tiler`). Ruff targets py39. What differs is in
   `webodm_versions.py`; shapes go through `shapes.py` (GDAL's OGR, WebODM's own; never Django's GEOS, nor a
@@ -84,8 +87,8 @@ The `test`, `live-check`, `release-check` and `docs` skills in `.claude/skills` 
 - Django: `docker exec -w /webodm dt-webapp python manage.py test --noinput coreplugins.dji-thermal.tests.test_converter coreplugins.dji-thermal.tests.test_api coreplugins.dji-thermal.tests.test_sdk coreplugins.dji-thermal.tests.test_analyzer coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable`. The tests'
   images come from `DT_SAMPLES_DIR` and `DT_FLIGHT_DIR`, DJI's SDK zip from `DT_SDK_ZIP` (`.env`, untracked);
   never commit an image (but the docs' screenshots) or DJI's files. Each run installs `requirements.txt` afresh in WebODM's test media
-  folder, so the tests use the pinned dji-thermal-cli. They run in `dt-webapp` (4.0.0) and, before a merge, in
-  `dt3-webapp` (3.3.2) too. One run at a time per stack: a stack's runs share its test database (the two stacks'
+  folder, so the tests use the pinned dji-thermal-cli. They run in `dt-webapp` (4.0.0); `dt3-webapp`
+  (3.3.2) is no longer needed before a merge. One run at a time per stack: a stack's runs share its test database (the two stacks'
   are separate).
 - Jest: `npm test` at the repo root (jsdom, babel-jest; Babel's settings in `package.json`). ESLint: `npm run lint
   -- dji-thermal` (`public/main.js` is ES5; `public/thermal/` is JSX and ES modules, built by WebODM's webpack

@@ -5,8 +5,8 @@ description: Run the DJI Thermal Analyzer plugin's checks (Ruff, ESLint, Jest, D
 
 # Tests and checks
 
-From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `dev/webodm.sh up`), and before a merge
-the 3.3.2 one too (`DT_WEBODM=3.3.2 dev/webodm.sh up`, containers `dt3-*`):
+From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `dev/webodm.sh up`). The next release
+drops WebODM 3.x, so nothing is run on the 3.3.2 stack (`dt3-*`) any more:
 
 1. **Ruff** (Python 3.9 syntax, the oldest WebODM's, and lint): `.venv/bin/ruff check .`
 2. **ESLint** (`dji-thermal/public`: `main.js` and the Analyzer's pages in ES5, `thermal/` in JSX): `npm run lint -- dji-thermal`
@@ -16,9 +16,8 @@ the 3.3.2 one too (`DT_WEBODM=3.3.2 dev/webodm.sh up`, containers `dt3-*`):
    README), mounted by `dev/webodm.sh up`; they are skipped, naming the variable, when those are not set. Check
    before a merge (on a machine with the images) that the run's summary has only `skipped=1`: the Windows-only
    test of `test_portable`.
-   Before a merge, the same in `dt3-webapp` (WebODM 3.3.2; the plugin supports both), and WebODM's plugin tests
-   (`app.tests.test_plugins`) in each. Never two Django runs at once in one stack: they share its test database
-   (the two stacks' are separate).
+   Before a merge, also WebODM's plugin tests (`app.tests.test_plugins`). Never two Django runs at once in one
+   stack: they share its test database.
    A test run starts WebODM in test mode, which adds a `test` plugin row to the dev database; until the webapp
    restarts, Administration > Plugins fails (500). Remove the row afterwards:
    `docker exec -w /webodm dt-webapp python manage.py shell -c "from app.plugins.functions import sync_plugin_db; sync_plugin_db()"`
