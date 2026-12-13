@@ -5,7 +5,8 @@
 **Up next**
 - **The next release's focus** (the user, 2026-12-13): bug fixes, and seamless support for and integration with WebODM
   4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
-- **Bug-fix phases from the review of 2026-12-13** (V1 to V6, proposed, not built; the details under "Review of
+- **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
+  order (the user, 2026-12-13); the details under "Review of
   2026-12-13" below): V1 lost photos and uploads, V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
   missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" goes between V1 and V2: the second dev
   stack then runs 4.1.1.
@@ -3613,6 +3614,8 @@ Three reviews read the server's Python, the plugin's pages and the map and 3D co
 each before fixing it, and see its test fail first.
 
 **V1. Lost photos and uploads**
+- Decided (the user, 2026-12-13): a task whose workset failed or was canceled keeps WebODM's 72 hours, but the project
+  page and the docs say when it is deleted; **Use for parent task** keeps it.
 - V1-1 [C] A DJI Thermal Task whose workset failed or was canceled stays `partial`, also after **Use for parent task**
   (`conversion_tasks.use_for_parent` never sets it False; only `commit_parent` does): WebODM's `cleanup_tasks` deletes it
   72 hours after it was made (`CLEANUP_PARTIAL_TASKS`, 4.1.1 too), with its dataset, photos and worksets, and
@@ -3631,6 +3634,10 @@ each before fixing it, and see its test fail first.
 - V1-8 "Use for parent task" clears the task before it knows the TIFFs can be linked (`conversion_tasks.clear_parent`).
 
 **V2. The 3D page on WebODM 4.1.x**
+- Decided (the user, 2026-12-13): first research whether the streamed model's pieces can be coloured, and make sure it is
+  viable (a later WebODM change breaking it is accepted: its maintainer wants the streaming to work for plugins). If
+  it can't work as it is, the user asks the maintainer for a change; only otherwise the plugin's own copy of the model,
+  discussed first.
 - V2-1 [C] 4.1 loads a streamed model (NXT) under its new `modelRoot` group: `model3d.js` `findModel` looks for the GLB's
   materials among the scene's children, so the textured model stays in grey, with the legend shown. Also the GLB
   fallback under `modelRoot` (`shown()` stays true on the point cloud).

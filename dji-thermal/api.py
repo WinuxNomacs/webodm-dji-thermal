@@ -5,6 +5,7 @@ WebODM's API. Photos are converted one per request, so the browser can show each
 expanded panel on the dashboard (main.js) makes a DJI Thermal Analyzer dataset for it here, to hold its photos.
 """
 
+import datetime
 import os
 import shutil
 import tempfile
@@ -162,6 +163,15 @@ class TaskDataset(APIView):
         return Response({'id': str(dataset.id)}, status=status.HTTP_201_CREATED if made else status.HTTP_200_OK)
 
 
+def deleted_at(task):
+    """When WebODM deletes a task still waiting for its images, with everything in its folder (its cleanup_tasks), or
+    None: the task has them, or WebODM keeps such tasks"""
+    hours = getattr(django_settings, 'CLEANUP_PARTIAL_TASKS', None)
+    if not task.partial or hours is None:
+        return None
+    return (task.created_at + datetime.timedelta(hours=hours)).isoformat()
+
+
 class TaskWorkset(APIView):
     """
     A partial task of DJI Thermal Task, normalized or harmonized: its photos, uploaded to the dataset it is (TaskDataset),
@@ -195,7 +205,7 @@ class TaskWorkset(APIView):
     @staticmethod
     def progress(task, cid):
         """{id, status, progress, stage, error, photos: the thermal photos to convert, committed: the task has its
-        images, task_error}. A converted workset whose TIFFs aren't in the task yet goes in now, once the analysis its
+        images, task_error, deleted_at: when WebODM deletes the task if it still has none by then}. A converted workset whose TIFFs aren't in the task yet goes in now, once the analysis its
         options wait for is done: the worker that converted it may run an older copy of the plugin, without that step
         (conversion_tasks.commit_parent)"""
         from . import conversions
@@ -207,7 +217,7 @@ class TaskWorkset(APIView):
             task.refresh_from_db()
         return {'id': cid, 'status': job['status'], 'progress': job.get('progress') or 0, 'stage': job.get('stage') or {},
                 'error': job.get('error') or '', 'photos': then.get('frames') or len(datasets.image_files(task)),
-                'committed': not task.partial, 'task_error': task.last_error or ''}
+                'committed': not task.partial, 'task_error': task.last_error or '', 'deleted_at': deleted_at(task)}
 
     def get(self, request, project_pk=None, pk=None):
         """The task's workset converting its photos, as the project page shows its progress (WorksetProgress.jsx)"""
