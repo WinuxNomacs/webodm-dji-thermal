@@ -68,6 +68,19 @@ for j in jobs:
     j.wait()
 print("done", flush=True)
 """
+# A job that computes without a pause but at its photos, and the worker's other work, which takes many turns
+PHOTOS = GREEN + """
+turns = []
+def other_work():
+    while True:
+        turns.append(1)
+        time.sleep(0)
+eventlet.spawn(other_work)
+for photo in range(5):
+    sum(range(100000))
+    portable.let_others_in()
+print(len(turns), flush=True)
+"""
 HAS_EVENTLET = importlib.util.find_spec("eventlet") is not None
 
 
@@ -102,6 +115,26 @@ class TestPortable(unittest.TestCase):
     @unittest.skipUnless(HAS_EVENTLET and os.name == "nt", "WebODM's native Windows worker only")
     def test_two_jobs_of_an_eventlet_worker_wait_for_the_lock_without_stopping_each_other(self):
         self.assertEqual(self.run_green(TWO_JOBS), "done")
+
+    @unittest.skipUnless(HAS_EVENTLET, "eventlet comes with WebODM's native Windows install only")
+    def test_an_eventlet_workers_other_work_goes_on_between_a_jobs_photos(self):
+        self.assertGreater(int(self.run_green(PHOTOS)), 50)
+
+    def test_a_job_goes_straight_on_where_the_worker_is_not_eventlets(self):
+        start = time.monotonic()
+        for _ in range(100):
+            portable.let_others_in()
+        self.assertLess(time.monotonic() - start, 100 * portable.BREATH)
+
+    def test_files_are_moved_all_or_none(self):
+        a, b = os.path.join(self.dir, "a"), os.path.join(self.dir, "b")
+        with open(a, "w") as f:
+            f.write("kept")
+        with self.assertRaises(FileNotFoundError):
+            portable.move_all([(a, b), (os.path.join(self.dir, "gone"), a)])
+        with open(a) as f:
+            self.assertEqual(f.read(), "kept")
+        self.assertFalse(os.path.exists(b))
 
     def test_threads_are_the_standard_ones_where_the_worker_is_not_eventlets(self):
         self.assertIs(portable.threads(), threading)

@@ -46,6 +46,7 @@ analyzer_api = importlib.import_module("coreplugins.dji-thermal.analyzer_api")
 intensify = importlib.import_module("coreplugins.dji-thermal.intensify")
 inspector_api = importlib.import_module("coreplugins.dji-thermal.inspector_api")
 portable = importlib.import_module("coreplugins.dji-thermal.portable")
+frames = importlib.import_module("coreplugins.dji-thermal.frames")
 
 API = "/api/plugins/dji-thermal/datasets"
 
@@ -1131,20 +1132,6 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(self.client.get(self.url(task, cid, "/harmonized/tiles/20/1/1.png")).status_code,
                          status.HTTP_404_NOT_FOUND)
 
-    def test_building_the_mosaics_again_keeps_the_measurements_saved_on_them_and_on_the_frames(self):
-        frames_api = importlib.import_module("coreplugins.dji-thermal.frames_api")
-        task, cid = self.converted()
-        saved = [measurements.workset_path(task, cid), frames_api.measurements_path(task, cid)]
-        self.assertEqual(sorted(os.path.basename(p) for p in saved), sorted(mosaics.KEPT_FILES))
-        for p in saved:
-            measurements.add(task, p, {"name": "Hot spot"}, self.user)
-        old = mosaics.path(task, cid, mosaics.VIEWER_DIR, "harmonized.tif")
-        with open(old, "w") as f:
-            f.write("an old mosaic")
-        mosaics.remove(task, cid)
-        self.assertFalse(os.path.exists(old))
-        self.assertEqual([[m["name"] for m in measurements.listed(p)] for p in saved], [["Hot spot"], ["Hot spot"]])
-
     def test_a_canceled_build_stops_at_its_next_progress_and_keeps_nothing(self):
         task, cid = self.converted()
         with mock.patch.object(datasets, "start_job"):
@@ -1165,8 +1152,10 @@ class TestMosaics(AnalyzerTestCase):
 
     def test_mosaics_built_again_replace_those_built_before_only_once_built(self):
         task, cid = self.converted()
-        saved = measurements.workset_path(task, cid)
-        measurements.add(task, saved, {"name": "Hot spot"}, self.user)
+        saved = [measurements.workset_path(task, cid), measurements.frames_path(task, cid)]
+        self.assertEqual(sorted(os.path.basename(p) for p in saved), sorted(mosaics.KEPT_FILES))
+        for p in saved:
+            measurements.add(task, p, {"name": "Hot spot"}, self.user)
 
         def staged(name, text):
             def build(task, cid, write_progress):
@@ -1219,7 +1208,21 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(shown(), ("second", "second", "second"))
         self.assertEqual(mosaics.job(task, cid)["status"], "ready")
         self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
-        self.assertEqual([m["name"] for m in measurements.listed(saved)], ["Hot spot"])
+        self.assertEqual([[m["name"] for m in measurements.listed(p)] for p in saved], [["Hot spot"], ["Hot spot"]])
+        # One of those built before can't be moved (on Windows, while it is downloaded): they all stay, and it's said
+        os_replace, viewed = os.replace, mosaics.path(task, cid, mosaics.VIEWER_DIR, "harmonized.tif")
+
+        def held(src, dst):
+            if src == viewed:
+                raise PermissionError(13, "Permission denied")
+            os_replace(src, dst)
+
+        with mock.patch.object(portable.os, "replace", held), mock.patch.object(portable, "REPLACE_TRIES", 2):
+            self.assertIn("kept as they were", run(staged("a_T.jpg", "third"))["error"])
+        self.assertEqual(shown(), ("second", "second", "second"))
+        self.assertIn("build them again", mosaics.job(task, cid)["error"])
+        self.assertEqual(mosaics.job(task, cid)["status"], "failed")
+        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
         # What a build left when its worker stopped is removed once it is known to have stopped
         os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR))
         mosaics.check_stale(task, cid)
@@ -1623,6 +1626,35 @@ class TestRemovingFrames(AnalyzerTestCase):
         datasets.update_job(task, rel=conversions.rel(cid, "job.json"), status="converting")
         self.assertEqual(self.remove(task, cid, ["a_T.jpg"]).status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(len(conversions.output_files(task, cid)), 3)
+
+    def test_the_records_windows_wrote_with_its_own_separator_are_read_with_slashes(self):
+        task, cid = self.converted()
+        datasets.write_json(datasets.data_path(task, datasets.ANALYSIS_FILE), {"files": [{"path": "a\\1_T.jpg"}]})
+        datasets.write_json(conversions.path(task, cid, conversions.RESULTS_FILE), {
+            "files": [{"path": "a\\1_T.jpg", "ok": True, "outputs": ["a\\1_T_temp_c.tiff"]}, {"path": "b_T.jpg", "ok": False}],
+            "removed": [{"path": "a\\2_T.jpg"}]})
+        datasets.write_json(conversions.path(task, cid, frames.FIGURES_FILE), {"a\\1_T.jpg": {"min": 1}})
+        saved = measurements.frames_path(task, cid)
+        measurements.add(task, saved, {"name": "Roof", "frame": "a\\1_T.jpg"}, self.user)
+        with mock.patch.object(portable, "SEP", "\\"):
+            self.assertEqual(datasets.analysis(task)["files"], [{"path": "a/1_T.jpg"}])
+            self.assertEqual(conversion_tasks.tiffs(task, cid), ["a/1_T_temp_c.tiff"])
+            self.assertEqual(conversions.removed_paths(task, cid), {"a/2_T.jpg"})
+            self.assertEqual(frames.figures(task, cid), {"a/1_T.jpg": {"min": 1}})
+            self.assertEqual(measurements.listed(saved)[0]["frame"], "a/1_T.jpg")
+
+    def test_an_image_in_a_subfolder_is_listed_with_slashes_and_removed_on_windows(self):
+        task = self.create()
+        path = os.path.join(datasets.images_path(task), "a", "1_T.jpg")
+        os.makedirs(os.path.dirname(path))
+        open(path, "w").close()
+        relpath = os.path.relpath
+        with mock.patch.object(portable, "SEP", "\\"), \
+                mock.patch.object(os.path, "relpath", lambda *a: relpath(*a).replace("/", "\\")):
+            self.assertEqual(datasets.image_files(task), [("a/1_T.jpg", 0)])
+            self.assertEqual(analysis.relative(path, datasets.images_path(task)), "a/1_T.jpg")
+            self.assertEqual(conversions.remove_images(task, ["a/1_T.jpg"], self.user), ["a/1_T.jpg"])
+        self.assertFalse(os.path.exists(path))
 
     def remove_files(self, task, files, client=None):
         return (client or self.client).post("{}/{}/remove".format(API, task.id), {"files": files}, format="json")

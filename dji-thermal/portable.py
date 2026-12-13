@@ -4,6 +4,7 @@ install runs the plugin's Python on Windows). Kept free of Django, so that its t
 """
 
 import os
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -23,6 +24,15 @@ LOCK_WAIT = 0.02
 # its native Windows install runs them as eventlet green threads, which a job busy computing holds up, its answers
 # included (see datasets.check_stale); its heartbeat runs on in a thread of the system's (threads)
 BUSY_WORKER_ANSWERS = os.name != 'nt'
+# How long a job lets the worker's other work in at each photo, where it would wait for the job's end (let_others_in)
+BREATH = 0.02
+SEP = os.sep
+
+
+def _green():
+    """eventlet's patcher in a worker whose threads are its green threads (native Windows), else None"""
+    patcher = sys.modules.get('eventlet.patcher')
+    return patcher if patcher and patcher.is_monkey_patched('thread') else None
 
 
 def threads():
@@ -31,11 +41,29 @@ def threads():
     native Windows worker eventlet replaces it with green threads, which take turns only when the job pauses; there,
     the one it replaced.
     """
-    try:
-        from eventlet import patcher
-    except ImportError:
-        return threading
-    return patcher.original('threading') if patcher.is_monkey_patched('thread') else threading
+    patcher = _green()
+    return patcher.original('threading') if patcher else threading
+
+
+def let_others_in():
+    """
+    Called by a job at each photo: WebODM's native Windows worker runs everything in one thread, so its other work
+    (sending a task's photos to a processing node, following it, fetching its results) waits while a job computes.
+    Nothing is held meanwhile that the other work could wait for (the records' lock). Nothing to do elsewhere.
+    """
+    if _green():
+        time.sleep(BREATH)
+
+
+def slashed(path):
+    """A path within a folder as the plugin's records and pages have it, with / on Windows too (dji-thermal-cli's
+    names are so)"""
+    return path.replace('\\', '/') if SEP == '\\' and isinstance(path, str) else path
+
+
+def within(path, root):
+    """A file's path within root, with /"""
+    return slashed(os.path.relpath(path, root))
 
 
 @contextmanager
@@ -82,3 +110,20 @@ def replace(src, dst):
                 raise
             time.sleep(REPLACE_WAIT)
     os.replace(src, dst)
+
+
+def move_all(moves):
+    """
+    Files and folders moved, [(from, to)], all or none: when one can't be (on Windows, a file open in it), those moved
+    before are put back.
+    :raises OSError: why one couldn't be moved
+    """
+    done = []
+    try:
+        for src, dst in moves:
+            replace(src, dst)
+            done.append((src, dst))
+    except OSError:
+        for src, dst in reversed(done):
+            replace(dst, src)
+        raise

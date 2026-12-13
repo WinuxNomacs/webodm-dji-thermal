@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import conversions, converter, datasets, inspector, mosaics
+from . import conversions, converter, datasets, inspector, mosaics, portable
 
 # The parameters a frame can be measured again with (the temperatures in the workset's unit)
 CHANGES = ('distance', 'humidity', 'emissivity', 'reflected_temp', 'ambient_temp')
@@ -339,7 +339,8 @@ FIGURES_JOB_FILE = 'figures-job.json'
 
 def figures(task, cid):
     """The figures measured of a workset's frames, {path: frame_figures}, or {} before"""
-    return datasets.read_json(conversions.path(task, cid, FIGURES_FILE))
+    found = datasets.read_json(conversions.path(task, cid, FIGURES_FILE))
+    return {portable.slashed(p): f for p, f in found.items()}
 
 
 def figures_job(task, cid):
@@ -390,6 +391,7 @@ def measure_all(task_id, run_id, cid):
         files = [f for f in conversions.results(task, cid).get('files') or [] if f.get('ok')]
         out, written = {}, time.time()
         for i, f in enumerate(files):
+            portable.let_others_in()
             try:
                 # The results' own paths, so a workset converted before any analysis is measured too
                 found = os.path.join(datasets.images_path(task), f['path'])

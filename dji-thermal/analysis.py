@@ -9,7 +9,7 @@ import math
 import os
 import time
 
-from . import converter, datasets
+from . import converter, datasets, portable
 
 PROGRESS_INTERVAL = 1.0     # seconds between progress writes (each also checks the run is still wanted)
 FILES_SHARE = 0.8           # the analysis's progress the files' checks make, before its summary
@@ -41,7 +41,7 @@ def clean(value):
 def relative(path, root):
     """A file's path within the dataset, so the server's folders are not shown to every viewer"""
     try:
-        rel = os.path.relpath(str(path), root)
+        rel = portable.within(str(path), root)
     except ValueError:
         return os.path.basename(str(path))
     return os.path.basename(str(path)) if rel.startswith('..') else rel
@@ -190,6 +190,7 @@ def analyze(task_id, run_id):
         def progress(event):
             if event.kind != 'file':
                 return
+            portable.let_others_in()
             state['done'] += 1
             now = time.time()
             last = state['done'] >= total
