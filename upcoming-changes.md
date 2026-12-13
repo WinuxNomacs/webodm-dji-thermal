@@ -5,6 +5,10 @@
 **Up next**
 - **The next release's focus** (the user, 2026-12-13): bug fixes, and seamless support for and integration with WebODM
   4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
+- **Bug-fix phases from the review of 2026-12-13** (V1 to V6, proposed, not built; the details under "Review of
+  2026-12-13" below): V1 lost photos and uploads, V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
+  missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" goes between V1 and V2: the second dev
+  stack then runs 4.1.1.
 - **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
   finishes with its page open (with the release's other Windows checks). Once released: reply on issue 2 and close it
   (the user: no reply before).
@@ -3600,6 +3604,84 @@ setting, under Administration.
   `main_menu`). Jest 31, Django 65 with `app.tests.test_plugins`, ESLint, Ruff.
 - Live check on :8002: admin sees DJI Thermal under Administration after Plugins and opens the page; a temporary
   user made for it has no link and gets 403 at `/plugins/dji-thermal/`; the user was removed afterwards.
+
+## Review of 2026-12-13
+
+The user: "a code review for other bugs, weak points, timeouts etc... that can negatively impact the user experience".
+Three reviews read the server's Python, the plugin's pages and the map and 3D code with the 4.0.0 to 4.1.1 diff.
+[C] = read again in the code afterwards, [E] = shown by an experiment, the others are the reviews' own tracing: check
+each before fixing it, and see its test fail first.
+
+**V1. Lost photos and uploads**
+- V1-1 [C] A DJI Thermal Task whose workset failed or was canceled stays `partial`, also after **Use for parent task**
+  (`conversion_tasks.use_for_parent` never sets it False; only `commit_parent` does): WebODM's `cleanup_tasks` deletes it
+  72 hours after it was made (`CLEANUP_PARTIAL_TASKS`, 4.1.1 too), with its dataset, photos and worksets, and
+  `get_pending_tasks` never polls it. `TaskWorkset` and `TaskWorksetStart` require `partial`.
+- V1-2 [C][E] `thermal/upload.js` `retried`: a request with no answer (a dropped connection) is sent again at once, twice:
+  a 1 s drop failed 208 of 1000 photos in a simulation, and the task is then committed without them. `commit` is never
+  tried again, and its failure removes the task. `analyzer_core.js` `send` retries at once too.
+- V1-3 A job still queued when WebODM restarts (its broker has no volume) stays at 0% for good, and blocks adding and
+  removing images: `datasets.check_stale` never fails a job without a heartbeat that the worker doesn't have.
+- V1-4 [C] `ThermalTaskPanel.jsx`: a failed `describe` request is shown as "None of the files picked is a DJI thermal
+  photo", or leaves one camera's photos out.
+- V1-5 [C] `analyzer_core.js` `batchTimeout`: 128 KB/s per request, but three share the connection: under about 3 Mbps
+  full batches time out, and are sent again from the start.
+- V1-6 [C] `dataset.js` `addImages` starts the analysis with images unsent, so "Send them again" is refused.
+- V1-7 [C] `upload.js` `uploadOtherPhotos` reports no progress: the bar rests at 100% while the RGB photos upload.
+- V1-8 "Use for parent task" clears the task before it knows the TIFFs can be linked (`conversion_tasks.clear_parent`).
+
+**V2. The 3D page on WebODM 4.1.x**
+- V2-1 [C] 4.1 loads a streamed model (NXT) under its new `modelRoot` group: `model3d.js` `findModel` looks for the GLB's
+  materials among the scene's children, so the textured model stays in grey, with the legend shown. Also the GLB
+  fallback under `modelRoot` (`shown()` stays true on the point cloud).
+- V2-2 [C] `pointcloud3d.js` keeps every node ever shown (`nodes`), also those Potree disposed of: memory grows.
+- V2-3 [C] One failed values request leaves its part of the model on "Loading the model's temperatures" (`model3d.js`
+  `fetchValues`); a model that can't be loaded stays on "Preparing the model" (`inspector3d.js` `indexed`).
+- V2-4 [C] `inspector3d.js` `onPointerMove` reads the first position of each 80 ms, not the last; the label can come
+  back after the pointer left.
+- V2-5 4.1's panels (`.mv-panel`) cover the Inspector's; a palette failing while the page opens leaves no Inspector.
+- V2-6 [E] The first view of a model encodes six textures at once: 529 MB each at 4096 px (133 MB at 2048), 2.4 GB at
+  8192. Phones are sent the full size too.
+
+**V3. Native Windows**
+- V3-1 [E] With DJI's own SDK, the first job that measures stops WebODM's worker for good: dji-thermal-cli's
+  `native/client.py` reads its child process in a thread, a green one under eventlet. The fix is a dji-thermal-cli release.
+- V3-2 [C, but for Windows' part] Uploading DJI's SDK probably always fails with a server error: `sdk.install` renames
+  the folder its check's child process still has open, and `PermissionError` isn't an `SdkError`; Remove says "removed"
+  with the DLL still there. Together with V3-1, never before it.
+- V3-3 [E] While a job computes, WebODM's other background work waits (uploading, following and fetching tasks):
+  a `time.sleep(0)` at each file lets it in. Safe only since `portable.exclusive` no longer waits in the system's call.
+- V3-4 [C] Photos in subfolders can't be removed, nor frames opened from a mosaic: `analysis.relative` keeps `\`, the rest
+  uses `/`.
+- V3-5 Building mosaics again while one is open can lose the old and the new (`mosaics.replace` deletes the old first).
+
+**V4. Wrong or missing readings**
+- V4-1 [C][E] The frame page keeps the last frame's picture and temperatures under a frame that can't be measured, and
+  its PNG takes the new frame's name (`frame.js` `measure`, `choose`, `loadSaved`).
+- V4-2 [C] One failed palette request blanks the thermal layer until the page is loaded again (`inspector.js`
+  `paletteColors`).
+- V4-3 [C] Refused "Measure again" values stay on every frame, with no Clear (`frame.js` `apply`).
+- V4-4 [C] The viewer's frames window can show another point's frames (`viewer.js` `select`).
+- V4-5 Holding an arrow key on the frame page sends every frame's requests.
+- V4-6 The 2D Inspector says nothing when removing a measurement, finding a mosaic's frames or loading the saved ones
+  fails; a region's isotherm share is missing when the isotherm changed while it was measured.
+
+**V5. The Analyzer's pages**
+- V5-1 [C][E] **Create task** can make two tasks: the 2 s poll draws its button enabled again (`conversions.js`).
+- V5-2 [C][E] The Worksets tab is drawn again every 2 s while a workset runs: the field typed in loses its focus, the
+  Files table its place.
+- V5-3 [C][E] The viewer resets its range and reloads its map every 2 s during **Build again** (`viewer.js` `render`).
+- V5-4 [C][E] Refusals vanish at once in the datasets list (`datasets.js`), within 2 s on the dataset page (`dataset.js`).
+- V5-5 [C][E] A workset's Files stay on "Loading" after one failed request (`conversions.js` `loadFiles`).
+
+**V6. Server load**
+- V6-1 "Photos that saw this spot" reads every matching photo whole, up to 48 kept per web process (`frames3d._photo`),
+  on public tasks too: one pixel is needed of each.
+- V6-2 [C] Each queued job costs 0.9 s per poll (`datasets.worker_has`, one broadcast per job).
+- V6-3 With the disk full, the datasets list can answer 500 (`check_stale`'s write), so nothing can be deleted there.
+
+Checked and found fine: the rest of the plugin against 4.1.1 (Python imports, versions, the map, tiles, the task form,
+script URLs with `?v=`; read, not run), web server and Celery time limits, permissions, path traversal, names escaped.
 
 ## Done: Linux, Windows and macOS
 
