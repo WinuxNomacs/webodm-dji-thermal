@@ -14,8 +14,8 @@ drops WebODM 3.x, so nothing is run on the 3.3.2 stack (`dt3-*`) any more:
 4. **Django**: `docker exec -w /webodm dt-webapp python manage.py test --noinput coreplugins.dji-thermal.tests.test_converter coreplugins.dji-thermal.tests.test_api coreplugins.dji-thermal.tests.test_sdk coreplugins.dji-thermal.tests.test_analyzer coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable`.
    The tests that need real R-JPEGs or DJI's SDK read `DT_SAMPLES_DIR`, `DT_FLIGHT_DIR` and `DT_SDK_ZIP` set in `.env` (see the
    README), mounted by `dev/webodm.sh up`; they are skipped, naming the variable, when those are not set. Check
-   before a merge (on a machine with the images) that the run's summary has only `skipped=1`: the Windows-only
-   test of `test_portable`.
+   before a merge (on a machine with the images) that the run's summary has only `skipped=3`: `test_portable`'s
+   Windows-only tests, and those needing eventlet (WebODM's native Windows install has it).
    Before a merge, also WebODM's plugin tests (`app.tests.test_plugins`). Never two Django runs at once in one
    stack: they share its test database.
    A test run starts WebODM in test mode, which adds a `test` plugin row to the dev database; until the webapp

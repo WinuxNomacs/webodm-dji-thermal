@@ -78,6 +78,9 @@ tells the plugin it's alive every 2 seconds; one silent for 5 seconds that WebOD
 worker answering, is marked so at the page's next update (on WebODM's native Windows install, where a busy worker may
 not answer, once silent for five minutes). A job still waiting its turn behind others is not. Start it again.
 
+On WebODM's native Windows install, version 1.5.0 and earlier also said so of any job that ran for more than five
+minutes, and stopped it. Update the plugin, then restart WebODM.
+
 **"Waiting for WebODM's worker, which isn't running"**
 
 The job is queued, but WebODM's worker doesn't answer: it isn't running, or its message broker (Redis) is down. The

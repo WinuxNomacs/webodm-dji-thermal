@@ -386,6 +386,14 @@ class TestAnalysis(AnalyzerTestCase):
         self.assertTrue(datasets.job(task)["heartbeat_at"])
         self.assertLess(datasets.age(datasets.job(task), "heartbeat_at"), datasets.LATE_SECONDS)
 
+    def test_a_heartbeat_that_cannot_be_written_is_tried_again_at_the_next(self):
+        task = self.create()
+        answers = [PermissionError("the job's file is open"), True, False]
+        with mock.patch.object(datasets, "update_job", side_effect=answers) as update, \
+                mock.patch.object(datasets, "HEARTBEAT_SECONDS", 0):
+            datasets.beat(task, "run", datasets.JOB_FILE, threading.Event())
+        self.assertEqual(update.call_count, 3)
+
     @skip_without("DJI_THERMAL_FLIGHT_DIR")
     def test_a_flights_frames_are_analyzed_with_the_webodm_plan(self):
         frames = [f for f in jpegs_in("DJI_THERMAL_FLIGHT_DIR") if f.upper().endswith("_T.JPG")][:6]

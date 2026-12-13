@@ -32,6 +32,44 @@ with open(sys.argv[2], "a+") as f, portable.exclusive(f):
     print(time.monotonic() - start, flush=True)
 """
 
+# WebODM's native Windows worker: its threads are eventlet's green threads, in one OS thread. What follows runs in it.
+GREEN = """
+import eventlet
+eventlet.monkey_patch()
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("portable", sys.argv[1])
+portable = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(portable)
+"""
+# A job computing for 2 seconds without a pause, a thread beside it counting every 0.1 s under the file lock
+BUSY_JOB = GREEN + """
+threading, beats = portable.threads(), []
+stop = threading.Event()
+def beat():
+    while True:
+        with open(sys.argv[2], "a+") as f, portable.exclusive(f):
+            beats.append(1)
+        if stop.wait(0.1):
+            break
+threading.Thread(target=beat, daemon=True).start()
+end = time.monotonic() + 2
+while time.monotonic() < end:
+    sum(range(1000))
+stop.set()
+print(len(beats), flush=True)
+"""
+# Two jobs: one pauses while it holds the file lock, the other asks for it meanwhile
+TWO_JOBS = GREEN + """
+def job():
+    with open(sys.argv[2], "a+") as f, portable.exclusive(f):
+        time.sleep(0.3)
+jobs = [eventlet.spawn(job) for _ in range(2)]
+for j in jobs:
+    j.wait()
+print("done", flush=True)
+"""
+HAS_EVENTLET = importlib.util.find_spec("eventlet") is not None
+
 
 class TestPortable(unittest.TestCase):
     def setUp(self):
@@ -50,6 +88,23 @@ class TestPortable(unittest.TestCase):
             time.sleep(0.5)
         with other:
             self.assertGreater(float(other.stdout.readline()), 0.3)
+
+    def run_green(self, code):
+        done = subprocess.run([sys.executable, "-W", "ignore", "-c", code, PATH, self.lock_path],
+                              check=False, capture_output=True, text=True, timeout=20)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.split()[-1]
+
+    @unittest.skipUnless(HAS_EVENTLET, "eventlet comes with WebODM's native Windows install only")
+    def test_a_thread_runs_beside_a_job_that_computes_without_a_pause_in_an_eventlet_worker(self):
+        self.assertGreater(int(self.run_green(BUSY_JOB)), 5)
+
+    @unittest.skipUnless(HAS_EVENTLET and os.name == "nt", "WebODM's native Windows worker only")
+    def test_two_jobs_of_an_eventlet_worker_wait_for_the_lock_without_stopping_each_other(self):
+        self.assertEqual(self.run_green(TWO_JOBS), "done")
+
+    def test_threads_are_the_standard_ones_where_the_worker_is_not_eventlets(self):
+        self.assertIs(portable.threads(), threading)
 
     def test_the_lock_is_free_once_the_block_ends(self):
         with open(self.lock_path, "a+") as f:
