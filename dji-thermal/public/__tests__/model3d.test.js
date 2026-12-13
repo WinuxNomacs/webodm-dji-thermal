@@ -15,7 +15,11 @@ const NaN_ = NaN;
 const VALUES = [[10, 11, NaN_, NaN_, 14, 15, NaN_, NaN_], [20, 21, 22, 23]];
 
 // three.js as far as the source uses it
-const THREE = {CanvasTexture: function (canvas) { this.image = canvas; this.dispose = jest.fn(); }};
+const THREE = {
+    CanvasTexture: function (canvas) { this.image = canvas; this.dispose = jest.fn(); },
+    DataTexture: function (data, width, height) { Object.assign(this, {data, width, height, dispose: jest.fn()}); },
+    MeshBasicMaterial: function () { this.dispose = jest.fn(); }
+};
 
 function texture(w, h, flipY) { return {image: {width: w, height: h}, flipY: !!flipY, wrapS: 1, wrapT: 2, magFilter: 3, minFilter: 4, dispose: jest.fn()}; }
 
@@ -117,11 +121,12 @@ describe("the space around a texture's patches", () => {
 });
 
 describe("the model as a source", () => {
-    let scene, timers, fetchFn, canvases;
+    let scene, timers, fetchFn, canvases, waits;
 
     beforeEach(() => {
         scene = {children: []};
         timers = [];
+        waits = [];
         canvases = [];
         fetchFn = jest.fn((url) => url.endsWith("/inspector/model") ? json(DESCRIPTION) : Promise.reject(new Error(url)));
         jest.spyOn(Recolour, "fetchValues").mockImplementation((url) => {
@@ -135,7 +140,8 @@ describe("the model as a source", () => {
         return Model3D.source({scene: {scene}}, {
             fetchFn, THREE, task: TASK,
             document: {createElement: () => { const c = fakeCanvas(); canvases.push(c); return c; }},
-            setInterval: (fn) => { timers.push(fn); return timers.length; }, clearInterval: (id) => { timers[id - 1] = null; }
+            setInterval: (fn) => { timers.push(fn); return timers.length; }, clearInterval: (id) => { timers[id - 1] = null; },
+            setTimeout: (fn, ms) => { waits.push(ms); Promise.resolve().then(fn); }
         });
     }
     const tick = () => timers.forEach((fn) => fn && fn());
@@ -257,6 +263,162 @@ describe("the model as a source", () => {
         source.plain(false);
         expect(m.meshes.map((x) => x.material.map)).toEqual(coloured);
         expect(coloured[0].dispose).not.toHaveBeenCalled();
+    });
+
+    test("finds the model in the group WebODM 4.1 adds it to, beside the photos' cameras, and is hidden with it", async () => {
+        const source = make(), m = model([[4, 2], [2, 2]]), camera = {isMesh: true, material: {name: "camera"}};
+        const group = {children: [camera, m], visible: true, traverse(fn) { fn(this); fn(camera); m.traverse(fn); }};
+        m.parent = group;
+        await source.ready;
+        scene.children.push(group);
+        tick();
+        expect(source.shown()).toBe(true);
+        m.visible = false;
+        expect(source.shown()).toBe(false);
+        m.visible = true;
+        group.visible = false;
+        expect(source.shown()).toBe(false);
+        expect(source.coarse()).toBeNull();
+    });
+
+    test("a request for values that fails is made again, and one that keeps failing is said where it's read", async () => {
+        let left = 1;
+        Recolour.fetchValues.mockImplementation((url) => {
+            if (url.endsWith("/1/values")) return Promise.reject(new Error("HTTP 502"));
+            if (left-- > 0) return Promise.reject(new Error("HTTP 502"));
+            return Promise.resolve({values: Float32Array.from(VALUES[0]), flags: null, width: 4, height: 2, margin: 0, sigma: 1});
+        });
+        const source = make();
+        await source.ready;
+        await source.values();
+        const read = (i) => source.reading({object: {material: {__dtMaterial: i}}, uv: {x: 0.1, y: 0.1}});
+        expect(read(0)).toEqual({valid: true, temperature: 10, reason: null});
+        expect(read(1).reason).toBe("failed");
+        expect(waits.filter((ms) => ms === Model3D.RETRY_MS[1])).toHaveLength(1);
+    });
+
+    test("asks again whether the model holds temperatures when the server doesn't answer", async () => {
+        const answers = [() => Promise.reject(new TypeError("Failed to fetch")), () => Promise.resolve({ok: false, status: 502, json: () => Promise.reject(new Error("HTML"))})];
+        fetchFn = jest.fn(() => (answers.length ? answers.shift()() : json(DESCRIPTION)));
+        await expect(make().ready).resolves.toEqual(DESCRIPTION);
+        expect(fetchFn).toHaveBeenCalledTimes(3);
+    });
+
+    describe("streamed by WebODM 4.1", () => {
+        const GREY = {low: -20, high: 60}, STYLE = {colors: GREYS, range: [10, 30], shares: null, steps: null, sharpen: 0, isotherm: null};
+        // As WebODM's NXTObject: the material set is given to the pieces it has, and to those that come
+        function streamed() {
+            const group = {children: [], visible: true, traverse() {}};
+            const own = {name: "WebODM's"}, set = [];
+            const nxt = {isNXTObject: true, visible: true, parent: group, children: [], material_: own, set,
+                         get material() { return this.material_; }, set material(m) { this.material_ = m; set.push(m); }};
+            group.children.push(nxt);
+            scene.children.push(group);
+            return {group, nxt, own};
+        }
+        function describedWith(grey) { fetchFn = jest.fn(() => json(Object.assign({}, DESCRIPTION, {grey}))); }
+        const colourAt = (nxt, celsius) => {
+            const shader = {uniforms: {}, fragmentShader: "void main() {\n#include <map_fragment>\n}"};
+            nxt.material.onBeforeCompile(shader);
+            const t = shader.uniforms.dtColours.value, i = Math.round((celsius - GREY.low) / (GREY.high - GREY.low) * (t.width - 1));
+            return Array.from(t.data.slice(i * 4, i * 4 + 4));
+        };
+
+        test("is drawn in the palette from its greys, over the temperatures they stand for", async () => {
+            describedWith(GREY);
+            const source = make(), {nxt} = streamed();
+            await source.ready;
+            source.restyle(STYLE);
+            tick();
+            expect(source.shown()).toBe(true);
+            expect(colourAt(nxt, 5)).toEqual([0, 0, 0, 255]);
+            expect(colourAt(nxt, 20)[0]).toBeGreaterThan(125);
+            expect(colourAt(nxt, 20)[0]).toBeLessThan(130);
+            expect(colourAt(nxt, 40)).toEqual([255, 255, 255, 255]);
+            expect(source.coarse().step).toBeCloseTo(80 / 255, 6);
+            const shader = {uniforms: {}, fragmentShader: "void main() {\n#include <map_fragment>\n}"};
+            nxt.material.onBeforeCompile(shader);
+            expect(shader.fragmentShader).toMatch(/uniform sampler2D dtColours;[^]*texture2D\(dtColours/);
+            expect(shader.fragmentShader).not.toMatch(/#include <map_fragment>/);
+        });
+
+        test("takes another range and an isotherm without its pieces being given a material again", async () => {
+            describedWith(GREY);
+            const source = make(), {nxt} = streamed();
+            await source.ready;
+            source.restyle(STYLE);
+            tick();
+            source.restyle(Object.assign({}, STYLE, {range: [0, 10], isothermPaint: {rgb: [255, 0, 0], limits: [20, null]}}));
+            expect(nxt.set).toHaveLength(1);
+            expect(colourAt(nxt, 15)).toEqual([255, 255, 255, 255]);
+            expect(colourAt(nxt, 25)).toEqual([255, 0, 0, 255]);
+        });
+
+        test("is WebODM's own while plain, and after the Inspector is taken away", async () => {
+            describedWith(GREY);
+            const source = make(), {nxt, own} = streamed();
+            await source.ready;
+            source.restyle(STYLE);
+            tick();
+            const coloured = nxt.material;
+            source.plain(true);
+            expect(nxt.material).toBe(own);
+            source.restyle(STYLE);
+            expect(nxt.material).toBe(own);
+            source.plain(false);
+            expect(nxt.material).toBe(coloured);
+            source.detach();
+            expect(nxt.material).toBe(own);
+        });
+
+        test("is left as it is, and said so, when its greys aren't temperatures on one scale", async () => {
+            describedWith(null);
+            const source = make(), {nxt, own} = streamed();
+            await source.ready;
+            source.restyle(STYLE);
+            tick();
+            expect(nxt.material).toBe(own);
+            expect(source.coarse()).toEqual({step: null});
+        });
+
+        test("that WebODM gives up is followed by the GLB it loads instead, coloured from its exact temperatures", async () => {
+            describedWith(GREY);
+            const source = make(), {group, nxt} = streamed();
+            await source.ready;
+            source.restyle(STYLE);
+            tick();
+            group.children = [];
+            nxt.parent = null;
+            tick();
+            expect(source.loaded()).toBe(false);
+            const m = model([[4, 2], [2, 2]]);
+            m.parent = group;
+            group.children = [m];
+            tick();
+            await source.values();
+            expect(source.coarse()).toBeNull();
+            expect(m.meshes[0].material.map).toBeInstanceOf(THREE.CanvasTexture);
+            expect(timers.every((t) => t === null)).toBe(true);
+        });
+
+        test("is read on the plugin's own copy of the GLB, loaded again when it failed", async () => {
+            describedWith(GREY);
+            const copy = model([[4, 2], [2, 2]]);
+            copy.updateMatrixWorld = jest.fn();
+            let fails = 1;
+            const withLoader = Object.assign({}, THREE, {GLTFLoader: function () {
+                this.load = (url, done, progress, failed) => (fails-- > 0 ? failed(new Error()) : done({scene: copy}));
+            }});
+            const source = Model3D.source({scene: {scene}}, {fetchFn, THREE: withLoader, task: TASK, document: {createElement: fakeCanvas},
+                setInterval: (fn) => { timers.push(fn); return timers.length; }, clearInterval: () => {}});
+            streamed();
+            await source.ready;
+            tick();
+            await expect(source.meshes()).resolves.toEqual([]);
+            await expect(source.meshes()).resolves.toEqual(copy.meshes);
+            await source.values();
+            expect(source.reading({object: copy.meshes[1], uv: {x: 0.75, y: 0.75}}).temperature).toBe(23);
+        });
     });
 });
 

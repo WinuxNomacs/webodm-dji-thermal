@@ -115,6 +115,22 @@ describe("the point cloud as a source", () => {
         expect(w.posted).toHaveLength(2);
     });
 
+    test("lets go of a node Potree dropped, whose points aren't coloured any more", async () => {
+        const s = setup(), listeners = [];
+        s.geometry.addEventListener = (type, fn) => listeners.push([type, fn]);
+        s.geometry.removeEventListener = jest.fn();
+        s.cloud.start(s.m.index);
+        s.cloud.tick();
+        s.cloud.restyle({colors: GREYS.map(() => 0xff0000ff), range: [10, 30], shares: null, steps: null});
+        expect(listeners.map((l) => l[0])).toEqual(["dispose"]);
+        listeners[0][1]({type: "dispose", target: s.geometry});
+        const w = s.workers[0];
+        w.onmessage({data: {type: "node", id: w.posted[1].id, material: Int16Array.of(0, 0), uv: Float32Array.of(0.5, 0, 0.5, 0)}});
+        s.cloud.restyle({colors: GREYS, range: [10, 30], shares: null, steps: null});
+        expect(Array.from(s.rgba)).toEqual([50, 50, 50, 255, 60, 60, 60, 255]);
+        expect(s.geometry.removeEventListener).toHaveBeenCalledWith("dispose", listeners[0][1]);
+    });
+
     test("puts ODX's own colours back when detached", async () => {
         const s = setup();
         s.cloud.start(s.m.index);

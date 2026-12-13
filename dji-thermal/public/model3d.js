@@ -2,6 +2,10 @@
 // a Thermal Task's model is textured by ODX from temperature TIFFs, and its GLB has them as grey; the server sends
 // each material's temperatures (model3d_api.py, as value tiles: recolour.js decodes them), and this colours them in
 // the palette, as the 2D map colours the orthophoto, and reads the temperature at a point of the model from them.
+// WebODM 4.1 streams the GLB in pieces instead (its NXTObject, nxt-three.js), their textures packed anew from the GLB's
+// grey: a piece's grey is turned into the palette's colour as it's drawn, over the temperatures the greys stand for
+// (the description's grey: model3d.grey_scale), so its colours are as coarse as the greys (coarse()). Temperatures are
+// read from the plugin's own copy of the GLB, from the same values as ever.
 //
 // A source answers the 3D Inspector's few questions; another (the point cloud: pointcloud3d.js) answers the same ones:
 //   ready        a Promise of whether the source holds temperatures (its description, or null)
@@ -11,13 +15,17 @@
 //                painted over it (isothermPaint: {rgb, limits: [low, high], °C, either null}) or not
 //   plain(on)    as WebODM draws it while on (the Palette list's "(Default)"), coloured again when off
 //   reading(hit) the temperature at a hit of it: {valid, temperature (°C), reason}
+//   coarse()     the model only: null when it's coloured from its exact temperatures, else {step: the temperatures a
+//                grey of its pieces spans (°C), null when they can't be coloured}
 //   detach()     its original look back, its listeners off
 // The model also gives the meshes the 3D Inspector's index is built from (meshes()), and the temperature at texture
 // coordinates of a material (valueAt), which the point cloud's points read.
 (function (root) {
     var API = "/api/plugins/dji-thermal/";
     var WATCH_MS = 400;             // how often the scene is looked at until WebODM has added the model
-    var FETCHES = 6;                // material values fetched at once (a browser asks a server 6 at a time)
+    var FETCHES = 2;                // material values fetched at once: the server encodes each the first time
+    var RETRY_MS = [1000, 4000];    // a request that failed is made again after these
+    var STREAM_COLOURS = 4096;      // the colours from grey 0 to 255: more than the greys, as three.js blends texels
     var DILATE = 2;                 // texels a material's colours reach into the empty space around its patches
     var EMPTY_RGB = [128, 128, 128];    // where a texture holds no temperature, beyond that
     var DRACO_PATH = "/static/app/js/vendor/draco/";      // WebODM's own (ModelView.jsx)
@@ -69,14 +77,59 @@
         return sizesMatch ? out : null;
     }
 
+    // The scene's objects and theirs, the inner ones first: WebODM 4.1 adds the model to a group of the scene, which
+    // holds the photos' cameras too, 4.0 to the scene itself
+    function objectsOf(scene) {
+        var outer = scene.children || [], inner = [];
+        outer.forEach(function (o) { if (!o.isNXTObject) inner = inner.concat(o.children || []); });
+        return inner.concat(outer);
+    }
+
     // The model WebODM added to the scene: an object with textured meshes matching the description, or null
     function findModel(scene, description) {
-        var kids = scene.children || [];
-        for (var i = 0; i < kids.length; i++) {
-            var materials = kids[i].isPoints ? null : matchMaterials(kids[i], description);
-            if (materials) return {object: kids[i], materials: materials};
+        var objects = objectsOf(scene);
+        for (var i = 0; i < objects.length; i++) {
+            var o = objects[i], materials = o.isPoints || o.isMesh || !o.traverse ? null : matchMaterials(o, description);
+            if (materials) return {object: o, materials: materials};
         }
         return null;
+    }
+
+    // The model WebODM 4.1 streams, when it's the one in the scene, or null
+    function findStream(scene) {
+        return objectsOf(scene).filter(function (o) { return o.isNXTObject; })[0] || null;
+    }
+
+    // Whether an object is drawn: it and all it's in are visible
+    function drawn(object) {
+        for (var o = object; o; o = o.parent) if (o.visible === false) return false;
+        return true;
+    }
+
+    // The colours of STREAM_COLOURS temperatures evenly from grey 0's to grey 255's (grey: {low, high}), RGBA: a
+    // style's (as a material's texels, but sharpened by nothing around them), an isotherm painted over
+    function greyColours(grey, style) {
+        var values = new Float32Array(STREAM_COLOURS), out = new Uint8Array(STREAM_COLOURS * 4);
+        for (var i = 0; i < STREAM_COLOURS; i++) values[i] = grey.low + (grey.high - grey.low) * i / (STREAM_COLOURS - 1);
+        var plainStyle = {colors: style.colors, range: style.range, shares: style.shares, steps: style.steps, sharpen: 0, isotherm: null};
+        Recolour.colour({values: values, flags: null, width: STREAM_COLOURS, height: 1, margin: 0, sigma: 1}, plainStyle, out);
+        if (style.isothermPaint) paintIsotherm(values, out, style.isothermPaint);
+        return out;
+    }
+
+    // A material for the streamed pieces that draws their texture's grey in colours ({value: a texture of
+    // greyColours}). NXTObject gives each piece a copy with the piece's texture, and calls this one's onBeforeCompile
+    function streamMaterial(THREE, colours) {
+        var m = new THREE.MeshBasicMaterial();
+        m.onBeforeCompile = function (shader) {
+            shader.uniforms.dtColours = colours;
+            shader.fragmentShader = "uniform sampler2D dtColours;\n" + shader.fragmentShader.replace("#include <map_fragment>",
+                "#ifdef USE_MAP\n" +
+                "diffuseColor.rgb = texture2D(dtColours, vec2((texture2D(map, vUv).r * " + (STREAM_COLOURS - 1) + ".0 + 0.5) / " + STREAM_COLOURS + ".0, 0.5)).rgb;\n" +
+                "#endif");
+        };
+        m.customProgramCacheKey = function () { return "dji-thermal"; };
+        return m;
     }
 
     // Where the texels without a temperature (NaN) take their colour from, planned once per texture (where the values
@@ -170,27 +223,43 @@
     }
 
     // The model of a task on WebODM's 3D viewer as a source (see above). deps: {fetchFn, THREE, document, setInterval,
-    // clearInterval, task: {id, project}}
+    // clearInterval, setTimeout, task: {id, project}}
     function source(viewer, deps) {
         var THREE = deps.THREE || root.THREE, doc = deps.document || root.document;
         var fetchFn = deps.fetchFn || root.fetch.bind(root), task = deps.task;
         var every = deps.setInterval || root.setInterval.bind(root), stop = deps.clearInterval || root.clearInterval.bind(root);
+        var later = deps.setTimeout || root.setTimeout.bind(root);
+        var stream = null;              // WebODM 4.1's streamed model: {object, original (its material), material, colours}
         var model = null, own = null, entries = [], style = null, timer = null, detached = false, description = null;
         var valuesLoaded = null, plain = false;
 
         function readJson(r) { return r.json().then(function (data) { return {ok: r.ok, status: r.status, data: data}; }); }
 
-        // Each material's values fetched, FETCHES at a time; each material on screen coloured as its values come
+        // What ask() promises, asked again after each of RETRY_MS while it fails
+        function retried(ask, tries) {
+            return ask().then(null, function (err) {
+                if (detached || (tries || 0) >= RETRY_MS.length) throw err;
+                return new Promise(function (resolve) { later(resolve, RETRY_MS[tries || 0]); }).then(function () {
+                    return retried(ask, (tries || 0) + 1);
+                });
+            });
+        }
+
+        // Each material's values fetched, FETCHES at a time; each material on screen coloured as its values come. One
+        // whose values can't be had says so where it's read (failed), and the others go on
         function fetchValues() {
             var queue = entries.slice();
             function next() {
                 var e = queue.shift();
                 if (!e || detached) return Promise.resolve();
-                return Recolour.fetchValues(modelUrl(task, "/" + e.index + "/values"), fetchFn).then(function (tile) {
-                    if (detached || !tile) return;
+                return retried(function () {
+                    return Recolour.fetchValues(modelUrl(task, "/" + e.index + "/values"), fetchFn);
+                }).then(function (tile) {
+                    if (detached) return;
                     e.tile = tile;
-                    paint(e);
-                }).then(next);
+                    e.failed = !tile;
+                    if (tile) paint(e);
+                }, function () { e.failed = true; }).then(next);
             }
             var runs = [];
             for (var k = 0; k < FETCHES; k++) runs.push(next());
@@ -214,6 +283,46 @@
                 entries[i].original = m.map;
                 paint(entries[i]);
             });
+        }
+
+        // WebODM's streamed model: its pieces, those to come too, drawn with a material of the plugin's
+        function attachStream(object) {
+            model = {object: object};
+            stream = {object: object, original: object.material, material: null, colours: {value: null}};
+            paintStream();
+        }
+        function paintStream() {
+            if (!stream || plain || !style || !description.grey) return;
+            var t = new THREE.DataTexture(greyColours(description.grey, style), STREAM_COLOURS, 1, THREE.RGBAFormat);
+            t.needsUpdate = true;
+            if (stream.colours.value) stream.colours.value.dispose();
+            stream.colours.value = t;
+            if (!stream.material) stream.material = streamMaterial(THREE, stream.colours);
+            if (stream.object.material !== stream.material) stream.object.material = stream.material;
+        }
+        function plainStream() {
+            if (stream && stream.material && stream.object.material === stream.material) stream.object.material = stream.original;
+        }
+        function dropStream() {
+            if (stream && stream.colours.value) stream.colours.value.dispose();
+            if (stream && stream.material) stream.material.dispose();
+            stream = model = null;
+        }
+
+        // The model WebODM has in the scene, looked for until it's there; a streamed one is watched on: WebODM takes it
+        // away when its first pieces can't be loaded, and loads the GLB
+        function watch() {
+            var scene = viewer.scene.scene;
+            if (stream) {
+                if (stream.object.parent) return;
+                dropStream();
+            }
+            var streamed = findStream(scene), found = streamed ? null : findModel(scene, description);
+            if (streamed) return attachStream(streamed);
+            if (!found) return;
+            stop(timer);
+            timer = null;
+            attach(found);
         }
 
         // A material of WebODM's model coloured with the style, its texture made the first time (at the size WebODM's
@@ -266,7 +375,8 @@
         function loadOwn() {
             if (own) return own;
             own = new Promise(function (resolve) {
-                if (!THREE.GLTFLoader) return resolve(null);
+                var unloaded = function () { resolve(null); };
+                if (!THREE.GLTFLoader) return unloaded();
                 var loader = new THREE.GLTFLoader();
                 if (THREE.DRACOLoader) {
                     var draco = new THREE.DRACOLoader();
@@ -276,32 +386,32 @@
                 loader.load(glbUrl(task), function (gltf) {
                     var scene = gltf.scene, offset = scene.CESIUM_RTC && scene.CESIUM_RTC.center;
                     var materials = matchMaterials(scene, description);
-                    if (!materials) return resolve(null);
+                    if (!materials) return unloaded();
                     mark(materials);
                     materials.forEach(function (m) { if (m.map && m.map.dispose) m.map.dispose(); m.map = null; });
                     // Where WebODM puts its own (ModelView.jsx: translated by the GLB's centre)
                     if (offset) { scene.translateX(offset[0]); scene.translateY(offset[1]); }
                     scene.updateMatrixWorld(true);
                     resolve(scene);
-                }, undefined, function () { resolve(null); });
+                }, undefined, unloaded);
             });
+            own.then(function (scene) { if (!scene) own = null; });       // loaded again the next time
             return own;
         }
 
-        var ready = fetchFn(modelUrl(task), {credentials: "same-origin"}).then(readJson).then(function (r) {
+        var ready = retried(function () {
+            return fetchFn(modelUrl(task), {credentials: "same-origin"}).then(function (r) {
+                if (r.status >= 500) throw new Error("HTTP " + r.status);
+                return readJson(r);
+            });
+        }).then(function (r) {
             if (!r.ok || detached) return null;
             description = r.data;
             entries = description.materials.map(function (d, i) {
-                return {index: i, tile: null, plan: null, canvas: null, small: null, texture: null, material: null, original: null, flipY: null};
+                return {index: i, tile: null, failed: false, plan: null, canvas: null, small: null, texture: null, material: null, original: null, flipY: null};
             });
             valuesLoaded = fetchValues();
-            timer = every(function () {
-                var found = findModel(viewer.scene.scene, description);
-                if (!found) return;
-                stop(timer);
-                timer = null;
-                attach(found);
-            }, WATCH_MS);
+            timer = every(watch, WATCH_MS);
             return description;
         }, function () { return null; });
 
@@ -310,10 +420,15 @@
             ready: ready,
             description: function () { return description; },
             loaded: function () { return !!model; },
-            shown: function () { return !!model && model.object.visible !== false; },
-            // The meshes the index is built from: WebODM's model once it's there, else the plugin's own copy (a Promise)
+            shown: function () { return !!model && drawn(model.object); },
+            coarse: function () {
+                if (!stream) return null;
+                return {step: description.grey ? (description.grey.high - description.grey.low) / 255 : null};
+            },
+            // The meshes the index is built from: WebODM's model once it's there, else the plugin's own copy (a Promise),
+            // also when WebODM streams it (its pieces come and go, with texture coordinates of their own)
             meshes: function () {
-                var object = model ? Promise.resolve(model.object) : loadOwn();
+                var object = model && !stream ? Promise.resolve(model.object) : loadOwn();
                 return object.then(function (o) {
                     var out = [];
                     if (o) o.traverse(function (m) { if (m.isMesh) out.push(m); });
@@ -324,11 +439,13 @@
             restyle: function (s) {
                 style = s;
                 entries.forEach(paint);
+                paintStream();
             },
             // The model as WebODM draws it (its own textures back) while on, the Inspector's "(Default)"; coloured again
             // with the style when off
             plain: function (on) {
                 plain = !!on;
+                if (plain) plainStream(); else paintStream();
                 entries.forEach(function (e) {
                     if (!e.material) return;
                     if (!plain) {
@@ -352,7 +469,7 @@
             reading: function (hit) {
                 var i = materialIndexOf(hit), e = entries[i];
                 if (!e || !hit.uv) return {valid: false, temperature: null, reason: "outside"};
-                if (!e.tile) return {valid: false, temperature: null, reason: "loading"};
+                if (!e.tile) return {valid: false, temperature: null, reason: e.failed ? "failed" : "loading"};
                 var value = e.tile.values[texelIndex(hit.uv, e.tile.width, e.tile.height, !!e.flipY)];
                 return value === value ? {valid: true, temperature: value, reason: null}
                                        : {valid: false, temperature: null, reason: "nodata"};
@@ -360,6 +477,8 @@
             detach: function () {
                 detached = true;
                 if (timer) stop(timer);
+                plainStream();
+                dropStream();
                 entries.forEach(function (e) {
                     if (!e.texture) return;
                     e.material.map = e.original;
@@ -372,7 +491,7 @@
         };
     }
 
-    var api = {source: source, modelUrl: modelUrl, glbUrl: glbUrl, matchMaterials: matchMaterials, findModel: findModel,
+    var api = {findStream: findStream, greyColours: greyColours, streamMaterial: streamMaterial, RETRY_MS: RETRY_MS, source: source, modelUrl: modelUrl, glbUrl: glbUrl, matchMaterials: matchMaterials, findModel: findModel,
                sameTexture: sameTexture, fillPlan: fillPlan, fill: fill, paintIsotherm: paintIsotherm, texelIndex: texelIndex,
                materialIndexOf: materialIndexOf, EMPTY_RGB: EMPTY_RGB};
     root.ThermalModel3D = api;

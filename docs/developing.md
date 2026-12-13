@@ -89,20 +89,26 @@ temperatures themselves are in the float textures beside the OBJ (`odm_texturing
 
 | File | What it does |
 | --- | --- |
-| `model3d.py` | Which texture is each of the GLB's materials (the OBJ's first `usemtl` order, checked against the GLB's image sizes), their values (ODM's 0.0 fill between patches is no data; each material's PNG kept in `thermal/model3d/` by the textures' version), the model's range (cached in `thermal/model3d.json` by the textures' version), and the saved 2D pins in the model's coordinates. |
+| `model3d.py` | Which texture is each of the GLB's materials (the OBJ's first `usemtl` order, checked against the GLB's image sizes), their values (ODM's 0.0 fill between patches is no data; each material's PNG kept in `thermal/model3d/` by the textures' version), the model's range and the temperatures of its grey 0 and 255 (`grey_scale`, fitted from the GLB's images; both cached in `thermal/model3d.json` by the textures' version), and the saved 2D pins in the model's coordinates. |
 | `frames3d.py` | The photos that saw a point: ODM's refined cameras (`odm_report/shots.geojson`, `cameras.json`), a point projected into each photo as OpenSfM does (`project`: the `brown` and `perspective` lenses), each photo's temperature at its pixel, ranked by the angle from the surface's normal, those whose file is gone last; and, for a task made from a workset, each photo's frame in the dataset. For a point of the 2D map (`frames_on_map`): its height from the surface model (`odm_dem/dsm.tif`, a window of it), the photos ranked from straight down, those the surface hides left out by a line of sight over it (`sight_blocked`, `SIGHT_CLEARANCE`) and counted. |
 | `model3d_api.py` | `inspector/model`, `.../model/<index>/values` (the 2D map's value tiles, one per material), `.../model/saved`, `.../model/frames` and `.../model/frames/<index>/values`. |
 | `main.js` | `PluginsAPI.ModelView.addActionButton`: loads `NAMES` and `NAMES_3D` (`DjiThermal3DScripts`) and the stylesheets (`inspector.css`, `frames.css`, `inspector3d.css`), then `ThermalInspector3D.create(viewer)`; the thermometer button once it resolves. The hook answers at once, with no dependencies: WebODM keeps only the first plugin's answer. |
 | `inspector3d.js` | The panel, the tools (`TOOLS`, `TOOL_ORDER`), the measurements (in `localStorage`) and their markers (DOM elements and SVG lines, placed over the view each frame). It reuses `inspector.js`'s exported helpers for the colour scale, Image, Manual Corrections, the isotherm and the legend. |
-| `model3d.js` | The model as a **source**: fetches each material's values, finds WebODM's model in the scene (`findModel`, `matchMaterials`) and gives it a canvas texture in the palette; reads a hit's temperature (`reading`). On the point cloud view, it loads its own copy of WebODM's smallest GLB, for its shapes only (`meshes()`). |
+| `model3d.js` | The model as a **source**: fetches each material's values, finds WebODM's model in the scene (`findModel`, `matchMaterials`) and gives it a canvas texture in the palette; reads a hit's temperature (`reading`). WebODM 4.1's streamed model (`findStream`) is coloured instead by a material that looks its grey up in the palette (`streamMaterial`). On the point cloud view, or for a streamed model, it loads its own copy of WebODM's smallest GLB, for its shapes only (`meshes()`). |
 | `mesh_index.js` | A bounding-volume tree over the model's triangles (`build`): `raycast` (where the pointer meets the model) and `closest` (the nearest surface to a point). Runs in a page or a worker. |
 | `pointcloud3d.js`, `pointcloud3d_worker.js` | The point cloud as a source: each node Potree loads goes to the worker, which finds every point's nearest model surface within `LIMIT` (25 cm) and answers its material and texture coordinates; the points are then coloured from the model's values, and restyled without asking again. A node's points are placed as Potree places them (`nodeMatrix`: the cloud's matrix times the node's own), never with three.js's `updateMatrixWorld`, which would add its parents' positions again. |
 | `frames3d.js` | The photos that saw a spot, beside the panel (the 2D source frames window's markup and `frames.css`): leaves out those the model hides the spot from (`hidden`: a ray from just off the surface to the camera, with `MeshIndex.raycast`), shows each in the palette from its values with a crosshair, and what all of them read there (`spread`). Its camera is marked in the view by `inspector3d.js`. `inspector.js` makes the same window for a point of a thermal orthophoto on the map, with its own URLs and words (`create`'s `framesUrl`, `valuesUrl`, `words`): there the server leaves the hidden photos out. |
 
 How a hover becomes a temperature: `inspector3d.spotAt` casts a ray from the pointer with `MeshIndex.raycast` (on the
 point cloud: the point Potree picks, then `MeshIndex.closest`), which gives the hit's material and texture
-coordinates (`uv`); the model source reads the texel there from that material's values (`valueAt`). Every colour and
-every temperature comes from those values, never from the GLB's grey.
+coordinates (`uv`); the model source reads the texel there from that material's values (`valueAt`). Every temperature
+comes from those values, never from the GLB's grey, and so does every colour but a streamed model's.
+
+WebODM 4.1 streams the textured model (`THREE.NXTObject`, `isNXTObject`), in pieces with textures of their own,
+repacked from the GLB's grey. Its public `material` setter gives each piece, the later ones too, a clone of one
+material with the piece's texture; ODM stretches its grey over the whole model's range, so one palette texture serves
+every piece. `coarse()` tells the panel how far apart the shades are. When streaming fails WebODM loads the GLB, which
+is coloured exactly, as on 4.0.
 
 A **source** answers `ready`, `loaded()`, `shown()`, `restyle(style)`, `plain(on)`, `reading(hit)` and `detach()`
 (listed in `model3d.js`'s header). `inspector3d.js` restyles every source in `sources` when the palette, range, Image

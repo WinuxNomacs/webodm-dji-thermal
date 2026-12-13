@@ -41,7 +41,8 @@
     // What a reading that has no temperature says
     var REASONS = {outside: "Not on the model", nodata: "No temperature here", loading: "Loading the model's temperatures…",
                    building: "Preparing the model…", far: "No temperature: no model surface within 25 cm of this point",
-                   unplaced: "Not on the model"};
+                   unplaced: "Not on the model", failed: "This part's temperatures couldn't be loaded. Reload the page to try again.",
+                   unloaded: "The model couldn't be loaded to read its temperatures. Close and open this panel to try again."};
     // A point of the cloud far from the model: which photos saw it can't be told (the model is what says which hid it)
     var FAR_FRAMES = "This point is more than 25 cm from the model's surface, so which photos saw it can't be told.";
 
@@ -236,6 +237,15 @@
             (state.savedVisible ? '<i class="fa fa-eye-slash"></i> Hide' : '<i class="fa fa-eye"></i> Show') + "</button></div>";
     }
 
+    // What's said of a model WebODM streams (coarse: model3d.js's coarse()): its colours are only as fine as its greys
+    function coarseHtml(coarse, unit) {
+        if (!coarse) return "";
+        var step = coarse.step === null ? null : (unit === "F" ? coarse.step * 1.8 : coarse.step).toFixed(2) + " °" + unit;
+        return '<div class="text-muted dt-inspector-hint dt-inspector3d-coarse">' + escapeHtml(step === null ?
+            "WebODM streams this model in a form that can't be coloured. Temperatures read on it are exact." :
+            "WebODM streams this model in shades " + step + " apart, so small differences can look blocky, and Sharpening isn't drawn. Temperatures read on it are exact.") + "</div>";
+    }
+
     // The panel: s, the colour scale's state (inspector.js scaleHtml's); temp, a reading's temperature shown
     function panelHtml(state, s, temp) {
         var unit = Inspector.userUnit(), options = Inspector.paletteOptions(state.display);
@@ -263,7 +273,9 @@
                     return '<option value="' + escapeHtml(o[0]) + '"' + (o[0] === current ? " selected" : "") + ">" + escapeHtml(o[1]) + "</option>";
                 }).join("") + "</select></label>" : "") +
             (state.plain ? '<div class="text-muted dt-inspector-hint">The model as WebODM draws it; the photos as the camera saved them.</div>' : "") +
-            Inspector.scaleHtml(s, state, unit).replace(">This layer: ", ">This model: ") + "</div>" +
+            Inspector.scaleHtml(s, state, unit).replace(">This layer: ", ">This model: ") +
+            (state.paletteError ? '<div class="text-warning dt-inspector-hint">' + escapeHtml(state.paletteError) + "</div>" : "") +
+            (state.plain ? "" : coarseHtml(state.coarse, unit)) + "</div>" +
             Inspector.correctionHtml(state.correction, unit, [{name: "This model", baseline: state.baseline}], state.correctionNotice,
                                      state.baseline) +
             Inspector.imageHtml(s) +
@@ -290,7 +302,7 @@
         if (!task) return Promise.resolve(null);
         var publicPage = /^\/public\//.test((deps.path !== undefined ? deps.path : root.location && root.location.pathname) || "");
         var model = Model3D.source(viewer, {fetchFn: fetchFn, THREE: THREE, document: doc, task: task,
-                                            setInterval: deps.setInterval, clearInterval: deps.clearInterval});
+                                            setInterval: deps.setInterval, clearInterval: deps.clearInterval, setTimeout: deps.setTimeout});
         var scriptUrl = deps.scriptUrl || (root.DjiThermalScripts && root.DjiThermalScripts.url) || function (name) { return "/plugins/dji-thermal/" + name; };
         var cloud = PointCloud3D.source(viewer, model, {Worker: deps.Worker, Potree: deps.Potree, script: scriptUrl("pointcloud3d_worker.js"),
                                                         indexScript: scriptUrl("mesh_index.js")});
@@ -300,10 +312,10 @@
                      pointerTemperature: true, legendVisible: true, correction: {on: false}, correctionNotice: "", baseline: null,
                      isotherm: Inspector.loadIsotherm(storage, ikey), isothermNotice: "", rangeError: "",
                      measurements: loadMeasurements(storage, key), measurementsVisible: true, shown: null,
-                     saved: [], savedVisible: true, camera: null};
+                     saved: [], savedVisible: true, camera: null, coarse: null, room: "", paletteError: ""};
         var look = {colors: null, range: null, adjust: Scale.defaultAdjust()};
-        var description = null, index = null, building = null, savedRaw = [];
-        var area, panel, legend, cursor, markers, svg, panelMove, frames, framesMove, hoverTimer = null, detached = false;
+        var description = null, index = null, building = null, unloaded = false, savedRaw = [];
+        var area, panel, legend, cursor, markers, svg, panelMove, frames, framesMove, hoverTimer = null, hoverAt = null, detached = false;
         var press = null;
 
         function readJson(r) { return r.json().then(function (data) { return {ok: r.ok, data: data}; }); }
@@ -353,11 +365,17 @@
 
         function usePalette(name) {
             state.palette = name;
+            state.paletteError = "";
             return fetchFn(API + "projects/" + task.project + "/tasks/" + task.id + "/inspector/palette?name=" +
                            encodeURIComponent(name), {credentials: "same-origin"}).then(readJson).then(function (r) {
-                if (!r.ok || state.palette !== name) return;
+                if (!r.ok) throw new Error("No palette");
+                if (state.palette !== name) return;
                 look.colors = r.data.color_map;
                 restyle();
+                render();
+            }).then(null, function () {
+                if (state.palette !== name) return;
+                state.paletteError = "This palette couldn't be loaded. Choose another one, or reload the page.";
                 render();
             });
         }
@@ -394,21 +412,28 @@
 
         // The model's meshes indexed (WebODM's model, or the plugin's own copy while the point cloud is shown: a second
         // or two for a million triangles), then the point cloud's points looked up on it: a Promise of the index, or
-        // of null when the model can't be had
+        // of null when the model can't be had (unloaded: tried again when the panel is opened)
         function indexed() {
             if (!building) {
                 building = model.meshes().then(function (meshes) {
                     if (!meshes.length || detached) return null;
-                    return new Promise(function (resolve) {
+                    return new Promise(function (resolve, reject) {
                         // After the panel says so: the build holds the page
                         later(function () {
-                            index = MeshIndex.build(meshes);
-                            resolve(index);
+                            try {
+                                index = MeshIndex.build(meshes);
+                                resolve(index);
+                            } catch (e) { reject(e); }
                         }, 30);
                     });
-                });
+                }).then(null, function () { return null; });
                 building.then(function (built) {
-                    if (!built) return;
+                    unloaded = !built;
+                    if (!built) {
+                        building = null;
+                        if (state.readout && state.readout.reason === "building") state.readout = {valid: false, reason: "unloaded"};
+                        return renderReadout();
+                    }
                     cloud.start(built);
                     placeSaved();
                     if (state.open) render();
@@ -420,8 +445,8 @@
         // What's under the pointer (clientX, clientY): {point, reading}; the reading says why there's no temperature
         function spotAt(x, y) {
             if (!index) {
-                indexed();
-                return {point: null, reading: {valid: false, reason: "building"}};
+                if (!unloaded) indexed();
+                return {point: null, reading: {valid: false, reason: unloaded ? "unloaded" : "building"}};
             }
             var canvas = viewer.renderer.domElement, rect = canvas.getBoundingClientRect();
             if (!model.shown()) {
@@ -445,17 +470,20 @@
 
         function onPointerMove(e) {
             if (!state.open) return;
-            var x = e.clientX, y = e.clientY;
+            hoverAt = {x: e.clientX, y: e.clientY};
             if (hoverTimer) return;
             hoverTimer = later(function () {
-                hoverTimer = null;
-                var spot = spotAt(x, y);
+                var at = hoverAt;           // where the pointer is by now; none once it left the view
+                hoverTimer = hoverAt = null;
+                if (!at || !state.open || detached) return;
+                var spot = spotAt(at.x, at.y);
                 state.readout = spot.reading;
                 renderReadout();
-                showCursor(x, y, spot.reading);
+                showCursor(at.x, at.y, spot.reading);
             }, HOVER_MS);
         }
         function onPointerLeave() {
+            hoverAt = null;
             if (cursor) cursor.style.display = "none";
         }
         function onPointerDown(e) {
@@ -649,14 +677,38 @@
         function everyFrame() {
             if (detached) return;
             cloud.tick();
+            noteCoarse();
+            if (area) keepInView();
             if (markers && markers.children.length) placeMarkers();
             if (legend) legend.hidden = !legendShown();
             frame(everyFrame);
         }
 
+        // The view resized, or WebODM 4.1's Layer List or History opened or closed beside it, moves the panel and the photos
+        // (inspector3d.css): those the user had dragged are kept in the view
+        function keepInView() {
+            var now = [area.clientWidth, area.clientHeight, !!doc.querySelector(".mv-panel")].join();
+            if (now === state.room) return;
+            state.room = now;
+            if (panelMove) panelMove.keep();
+            if (framesMove) framesMove.keep();
+        }
+
+        // Whether the model shown is one WebODM streams, said in the panel
+        function noteCoarse() {
+            var now = model.coarse && model.shown() ? model.coarse() : null, before = state.coarse;
+            if ((now && now.step) === (before && before.step) && !now === !before) return;
+            state.coarse = now;
+            render();
+        }
+
         // -- the legend ------------------------------------------------------------------------------------------------
 
-        function legendShown() { return !!(state.legendVisible && !state.plain && look.colors && look.range && (model.shown() || cloud.loaded())); }
+        // Not beside a model left as WebODM draws it
+        function legendShown() {
+            return !!(state.legendVisible && !state.plain && look.colors && look.range &&
+                      (model.shown() ? !(state.coarse && state.coarse.step === null) : cloud.loaded()));
+        }
         function renderLegend() {
             if (!legend) return;
             var unit = Inspector.userUnit(), s = scaleState();
@@ -695,6 +747,7 @@
 
         function open() {
             state.open = true;
+            unloaded = false;
             indexed();
             render();
         }

@@ -539,7 +539,8 @@ the Analyzer's; anyone viewing a public map without logging in sees the administ
 
 On WebODM's 3D view of a thermal task (a DJI Thermal Task's or a workset's, its model textured by ODM from the
 temperature TIFFs), the plugin colours the textured model in your palette from the temperatures its textures hold,
-as soon as the page opens (ODM's own model has them as grey). A thermometer button beside **Share** opens the 3D
+as soon as the page opens (ODM's own model has them as grey). WebODM 4.1 and later stream the model in 255 shades of
+grey: there the colours come in small steps, which the Inspector gives, while the temperatures read stay exact. A thermometer button beside **Share** opens the 3D
 Thermal Inspector, with the 2D Inspector's tools that make sense on a model:
 
 - **Hover** (a tap on a phone), **ΔT** (two spots, and the distance between them; each spot labelled with its

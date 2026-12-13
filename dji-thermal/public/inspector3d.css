@@ -3,7 +3,8 @@
 .dt-inspector3d-button { min-width: 30px; }
 .dt-inspector3d { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; z-index: 20; }
 .dt-inspector3d > * { pointer-events: auto; }
-.dt-inspector3d .dt-inspector3d-panel { right: 8px; top: 52px; max-height: calc(100% - 120px); }
+/* Under WebODM 4.1's toolbar, which ends 56px down */
+.dt-inspector3d .dt-inspector3d-panel { right: 8px; top: 60px; max-height: calc(100% - 128px); }
 .dt-inspector3d .dt-inspector3d-legend { position: absolute; left: 8px; bottom: 56px; }
 .dt-inspector3d .dt-inspector-cursor { pointer-events: none; }
 /* Potree's stylesheet makes every link pale lilac (for its dark sidebar): unreadable on the panel's white */
@@ -28,13 +29,21 @@
 .dt-inspector3d-marker.dt-camera::before { background: #1e88e5; border-radius: 2px; }
 .dt-inspector3d-line.dt-inspector3d-camera-line { stroke: #90caf9; }
 /* The photos that saw a spot (frames3d.js; the 2D source frames window's styles, frames.css): beside the panel */
-.dt-inspector3d .dt-inspector3d-frames { right: 316px; top: 52px; max-height: calc(100% - 120px); max-width: calc(100% - 340px); }
+.dt-inspector3d .dt-inspector3d-frames { right: 316px; top: 60px; max-height: calc(100% - 128px); max-width: calc(100% - 340px); }
+/* WebODM 4.1's Layer List or History, open on the right (320px wide, 12px from the edge), covers what is under it: the
+   panel and the photos move to its left, as far as the view is wide enough. On a phone it goes over them */
+@media (min-width: 481px) {
+    .potree_container:has(> .mv-panel) .dt-inspector3d-panel { right: min(340px, calc(100% - 288px)); }
+    .potree_container:has(> .mv-panel) .dt-inspector3d-frames {
+        right: min(648px, calc(100% - 308px)); max-width: max(300px, calc(100% - 672px));
+    }
+}
 /* While Pin or ΔT is chosen: a crosshair over the view */
 canvas.dt-inspector3d-picking { cursor: crosshair; }
 /* A phone: the panel over the lower part of the view, the model above it (its top, with the reading, stays in view as
    the rest scrolls), the legend above the panel */
 @media (max-width: 480px) {
     .dt-inspector3d .dt-inspector3d-panel { left: 8px; right: 8px; width: auto; top: auto; bottom: 52px; max-height: 48%; }
-    .dt-inspector3d .dt-inspector3d-legend { bottom: auto; top: 52px; }
-    .dt-inspector3d .dt-inspector3d-frames { left: 8px; right: 8px; width: auto; max-width: none; top: 52px; max-height: calc(52% - 112px); }
+    .dt-inspector3d .dt-inspector3d-legend { bottom: auto; top: 60px; }
+    .dt-inspector3d .dt-inspector3d-frames { left: 8px; right: 8px; width: auto; max-width: none; top: 60px; max-height: calc(52% - 120px); }
 }

@@ -181,6 +181,18 @@ all removed (WebODM's Compact) has no photos window.
 
 The task's `odm_dem/dsm.tif` is damaged or has no projection. Processing the task again makes it anew.
 
+**The 3D model's colours look blocky** (WebODM 4.1 and later)
+
+WebODM streams the model in 255 shades of grey, so a colour scale of a few degrees shows their steps; the panel says how
+far apart they are. The temperatures read on the model are exact. See
+[Measuring on the 3D model](quickstart-3d.md#1-open-the-3d-view).
+
+**"This part's temperatures couldn't be loaded"**, **"The model couldn't be loaded to read its temperatures"** (the
+3D view)
+
+The connection or the server failed while the model's temperatures loaded, after three tries. Reload the page for the
+first; close and open the panel for the second.
+
 ## DJI's own Thermal SDK
 
 **"dji-thermal-cli cannot be loaded (…): DJI thermal images cannot be converted"**, on the DJI Thermal page
