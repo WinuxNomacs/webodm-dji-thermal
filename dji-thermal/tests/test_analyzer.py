@@ -359,6 +359,43 @@ class TestAnalysis(AnalyzerTestCase):
             datasets.update_job(task, status="analyzing", run_id="run", heartbeat_at=ago(10))
             self.assertEqual(get(None)[0]["status"], "failed")
 
+    def test_a_queued_job_the_restarted_broker_lost_is_marked_failed_but_not_one_still_in_its_queue(self):
+        task = self.create()
+
+        def ago(seconds):
+            return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)).isoformat()
+
+        def get(has, queued):
+            with mock.patch.object(datasets, "job_gone", return_value=False), \
+                    mock.patch.object(datasets, "worker_has", return_value=has), \
+                    mock.patch.object(datasets, "queued", return_value=queued):
+                return self.client.get("{}/{}".format(API, task.id)).data
+
+        datasets.update_job(task, status="analyzing", run_id="run", started_at=ago(600), heartbeat_at="", celery_task_id="c1")
+        # Behind other jobs, or the broker or the worker not answering: not known to be lost, however long
+        for has, queued in ((False, True), (False, None), (None, False), (True, False)):
+            self.assertEqual(get(has, queued)["status"], "analyzing")
+            self.assertFalse(datasets.job(task).get("missing_since"))
+        # In neither: perhaps just taken from the queue, so only once it stays so
+        self.assertEqual(get(False, False)["status"], "analyzing")
+        datasets.update_job(task, missing_since=ago(datasets.LOST_SECONDS - 5))
+        self.assertEqual(get(False, False)["status"], "analyzing")
+        self.assertEqual(get(True, False)["status"], "analyzing")
+        self.assertFalse(datasets.job(task)["missing_since"])
+        datasets.update_job(task, missing_since=ago(datasets.LOST_SECONDS + 1))
+        d = get(False, False)
+        self.assertEqual(d["status"], "failed")
+        self.assertIn("never started", d["error"])
+
+    def test_a_job_is_found_in_the_brokers_queue_by_its_id(self):
+        from worker.celery import app
+        with mock.patch.object(type(app), "pool", new_callable=mock.PropertyMock) as pool:
+            client = pool.return_value.acquire.return_value.__enter__.return_value.default_channel.client
+            client.lrange.return_value = [b'{"headers": {"id": "c1"}}', b'{"headers": {"id": "c2"}}']
+            self.assertEqual([datasets.queued(i) for i in ("c2", "c3")], [True, False])
+            client.lrange.side_effect = ConnectionError("broker unreachable")
+            self.assertIsNone(datasets.queued("c2"))
+
     def test_the_worker_is_asked_once_in_a_while_whether_it_has_a_job(self):
         from worker.celery import app
         datasets._asked.clear()
@@ -1944,6 +1981,34 @@ class TestConversionTasks(AnalyzerTestCase):
         self.assertEqual(res.data["conversion"], cid2)
         # The conversion's own files are untouched
         self.assertTrue(os.path.isfile(os.path.join(conversions.output_path(task, cid), "a", "DJI_0001_T_temp_c.tiff")))
+
+    def test_a_partial_task_given_a_worksets_images_is_no_longer_one_webodm_deletes(self):
+        # A DJI Thermal Task whose own workset failed, given another's
+        task, cid = self.converted()
+        Task.objects.filter(pk=task.pk).update(partial=True)
+        self.assertEqual(self.client.post(self.parent_url(task, cid), format="json").status_code, status.HTTP_200_OK)
+        task.refresh_from_db()
+        self.assertEqual((task.partial, task.processing_node, task.images_count), (False, None, 3))
+        self.assertNotIn(task, get_pending_tasks())
+
+    def test_a_task_keeps_its_images_and_results_when_the_worksets_cannot_be_put_there(self):
+        task, cid = self.converted()
+        self.client.post(self.parent_url(task, cid), format="json")
+        task.refresh_from_db()
+        os.makedirs(task.assets_path(), exist_ok=True)
+        with open(task.assets_path("orthophoto.tif"), "wb") as fp:
+            fp.write(b"II*\0")
+        before = sorted(task.scan_images())
+        with mock.patch.object(conversion_tasks.os, "link", side_effect=OSError("no hard links here")), \
+                mock.patch.object(conversion_tasks.shutil, "copy2", side_effect=OSError(28, "No space left on device")), \
+                self.assertRaises(OSError):
+            conversion_tasks.use_for_parent(task, cid)
+        shutil.rmtree(conversions.output_path(task, cid))
+        with self.assertRaisesRegex(ValueError, "no longer on the server"):
+            conversion_tasks.use_for_parent(task, cid)
+        self.assertEqual(sorted(task.scan_images()), before)
+        self.assertTrue(os.path.isfile(task.assets_path("orthophoto.tif")))
+        self.assertEqual([n for n in os.listdir(task.task_path()) if n.startswith(conversion_tasks.INCOMING_PREFIX)], [])
 
     def test_a_conversions_tiffs_are_held_by_the_tasks_made_from_it_and_by_the_datasets_own_while_last_sent_there(self):
         # The tasks whose orthophotos the Thermal Inspector shows the conversion's source frames on

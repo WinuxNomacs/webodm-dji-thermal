@@ -72,6 +72,16 @@ export default class WorksetProgress extends React.Component {
         }
     }
 
+    // WebODM deletes a task still without its images, with the photos in its dataset
+    renderDeletion(deletedAt){
+        return <div className="text-warning dji-thermal-workset-deletion">
+            {interpolate(_("WebODM deletes this task on %(date)s, with its photos and worksets, unless it has images by then. To keep it, convert the photos in"),
+                         {date: new Date(deletedAt).toLocaleString()})}
+            {" "}<a href={"/plugins/dji-thermal/dataset/" + this.props.taskId}>{_("its DJI Thermal Analyzer dataset")}</a>
+            {_(", then choose Use for parent task in the workset's menu.")}
+        </div>;
+    }
+
     render(){
         const { workset, error, none, starting } = this.state;
         if (none) return <span ref={r => { this.root = r; }}></span>;
@@ -91,6 +101,7 @@ export default class WorksetProgress extends React.Component {
                             {staged || started ? "" : state.percent + "%"}</div>
                     </div> : ""}
                 <div className={started ? "text-success" : ""}>{this.text(state, workset.photos)}</div>
+                {workset.deleted_at && ["failed", "canceled", "not_started"].indexOf(state.kind) !== -1 ? this.renderDeletion(workset.deleted_at) : ""}
                 {state.kind === "not_started" ?
                     <button type="button" className="btn btn-sm btn-primary dji-thermal-workset-start" disabled={starting} onClick={this.handleStart}
                             title={_("Put the converted images in the task and start it again")}>

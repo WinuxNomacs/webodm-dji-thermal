@@ -5,6 +5,7 @@ task's DJI Thermal Analyzer dataset.
 As in test_converter, the tests with real R-JPEGs read them from DJI_THERMAL_SAMPLES_DIR and are skipped without it.
 """
 import contextlib
+import datetime
 import errno
 import importlib
 import io
@@ -401,7 +402,11 @@ class TestTaskWorkset(ApiTestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
         self.assertEqual(res.data, {"id": cid, "status": "converting", "progress": 0.25,
                                     "stage": {"stage": "align", "step": 2, "steps": 5}, "error": "", "photos": 1,
-                                    "committed": False, "task_error": ""})
+                                    "committed": False, "task_error": "",
+                                    # WebODM deletes a task still without its images 72 hours after it was made
+                                    "deleted_at": (self.task.created_at + datetime.timedelta(hours=72)).isoformat()})
+        with self.settings(CLEANUP_PARTIAL_TASKS=None):
+            self.assertIsNone(self.client.get(self.url).data["deleted_at"])
         # Converted, but the worker didn't put the TIFFs in the task (an older copy of the plugin): the progress does
         datasets.update_job(self.task, rel=conversions.rel(cid, conversions.JOB_FILE), status="ready", progress=1,
                             finished_at=datasets.now())
@@ -415,8 +420,8 @@ class TestTaskWorkset(ApiTestCase):
             self.assertEqual(self.client.get(self.url).data["task_error"], "No node")
         commit.assert_not_called()
         Task.objects.filter(pk=self.task.pk).update(partial=False, last_error="No node")
-        self.assertEqual({k: self.client.get(self.url).data[k] for k in ("committed", "task_error")},
-                         {"committed": True, "task_error": "No node"})
+        self.assertEqual({k: self.client.get(self.url).data[k] for k in ("committed", "task_error", "deleted_at")},
+                         {"committed": True, "task_error": "No node", "deleted_at": None})
         # Only those who can see the project
         other = APIClient()
         other.force_authenticate(User.objects.create_user("stranger", password="x"))

@@ -16,11 +16,11 @@
 // dataset with the other photos); normalized, the workset leaves them out.
 import { tiffName, withImagesRenamed, worksetTiffName } from './textFiles';
 import { byPitch } from './plan';
+import core from '../analyzer_core';
 
 // Photos converted at once: each is converted inside its request, so on a one-CPU server (WebODM starts 2 x CPUs + 1
 // web workers) two leave one for every other page
 export const CONCURRENCY = 2;
-export const RETRIES = 2;           // times a request the server never answered is sent again
 export const DATASET_BATCH = 10;    // other photos per request to the dataset, as the Analyzer's own upload
 
 export const NO_IMAGES = "None of the photos could be converted: the task was not created.";
@@ -28,18 +28,14 @@ export const NO_IMAGES = "None of the photos could be converted: the task was no
 // The task's hidden tag (conversion_tasks.THERMAL_TASK_TAG): its panel then offers a dataset for its photos (main.js)
 export const THERMAL_TASK_TAG = ".dji-thermal-task";
 
-// A proxy's answer while WebODM restarts or is overloaded (502, 503, 504): as good as none, sent again after a wait
-export const GATEWAY_STATUSES = [502, 503, 504];
-export const GATEWAY_WAIT_MS = 3000;
-
-// send() again when the server never answered it (dropped on the way, or timed out: no status), or its proxy answered
-// for it, up to RETRIES times. Safe: every upload is kept by its name, a resent one replaces itself.
-export function retried(send, attempt = 0){
-    return send().catch(e => {
-        const gateway = GATEWAY_STATUSES.indexOf(e.status) >= 0;
-        if ((e.status && !gateway) || attempt >= RETRIES) throw e;
-        const wait = gateway ? new Promise(resolve => setTimeout(resolve, GATEWAY_WAIT_MS * (attempt + 1))) : Promise.resolve();
-        return wait.then(() => retried(send, attempt + 1));
+// send(attempt) again when the server never answered it (dropped on the way, or timed out: no status) or its proxy
+// answered for it, after each of the Analyzer's upload waits (analyzer_core.js). Safe for the photos: each is kept by its
+// name, one sent again replaces itself. pause(ms): the wait, a promise.
+export const RETRIES = core.RETRY_WAITS_MS.length;
+export function retried(send, pause = ms => new Promise(resolve => setTimeout(resolve, ms)), attempt = 0){
+    return send(attempt).catch(e => {
+        if (!core.unanswered(e.status) || attempt >= RETRIES) throw e;
+        return pause(core.RETRY_WAITS_MS[attempt]).then(() => retried(send, pause, attempt + 1));
     });
 }
 
@@ -68,7 +64,7 @@ export function taskData(taskInfo){
 }
 
 // api: the server calls (see serverApi.js), each returning a promise. onProgress({done, total, converted,
-// ignored, failed, uploading}) after each photo. pitches: a Map of each photo's gimbal pitch (plan.gimbalPitch).
+// ignored, failed, uploading}) after each photo, with waiting: true while the server doesn't answer. pitches: a Map of each photo's gimbal pitch (plan.gimbalPitch).
 export default class ThermalUpload {
     constructor({projectId, taskInfo, photos, textFiles, measurement, api, onProgress, concurrency, keepPhotos, otherPhotos,
                  frames, maxPitch, pitches, planOptions}){
@@ -92,6 +88,8 @@ export default class ThermalUpload {
         this.otherPhotos = (normalize ? [] : oblique).concat(otherPhotos || []);
         this.uploads = normalize ? this.photos.concat(this.otherPhotos.filter(f => /\.jpe?g$/i.test(f.name || ""))) : null;
         this.canceled = false;
+        this.unreachable = null;    // why the upload was given up on: the server never answered again
+        this.waits = [];            // what ends each wait before a request is sent again
         this.task = null;
         this.dataset = null;
         this.result = {done: 0, total: this.photos.length, converted: [], ignored: [], failed: [], oblique: oblique.length};
@@ -111,7 +109,7 @@ export default class ThermalUpload {
         return this.api.createTask(this.projectId, taskData(this.taskInfo))
             .then(task => {
                 this.task = task;
-                if (this.keepPhotos) return this.api.taskDataset(this.projectId, task.id).then(d => { this.dataset = d.id; });
+                if (this.keepPhotos) return this.retried(() => this.api.taskDataset(this.projectId, task.id)).then(d => { this.dataset = d.id; });
             })
             .then(() => this.convertAll())
             .then(() => this.checkCanceled())
@@ -121,7 +119,7 @@ export default class ThermalUpload {
             })
             .then(() => this.uploadOtherPhotos())
             .then(() => this.checkCanceled())
-            .then(() => this.api.commit(this.projectId, this.task.id))
+            .then(() => this.commit())
             .then(task => {
                 const result = Object.assign({}, this.result, {task, dataset: this.dataset, analysisError: ""});
                 if (!this.dataset) return result;
@@ -140,7 +138,7 @@ export default class ThermalUpload {
         return this.api.createTask(this.projectId, taskData(this.taskInfo))
             .then(task => {
                 this.task = task;
-                return this.api.taskDataset(this.projectId, task.id);
+                return this.retried(() => this.api.taskDataset(this.projectId, task.id));
             })
             .then(d => {
                 this.dataset = d.id;
@@ -148,10 +146,10 @@ export default class ThermalUpload {
                 for (let i = 0; i < photos.length; i += DATASET_BATCH){
                     const batch = photos.slice(i, i + DATASET_BATCH);
                     chain = chain.then(() => this.checkCanceled())
-                        .then(() => retried(() => this.api.uploadToDataset(this.dataset, batch)))
+                        .then(() => this.retried(() => this.api.uploadToDataset(this.dataset, batch)))
                         .then(() => {
                             progress.done += batch.length;
-                            this.onProgress(Object.assign({}, progress));
+                            this.report(progress);
                         });
                 }
                 return chain;
@@ -161,20 +159,62 @@ export default class ThermalUpload {
                 if (!this.textFiles.length) return null;
                 const names = this.photos.map(p => p.name);
                 return Promise.all(this.textFiles.map(f => withImagesRenamed(f, names, worksetTiffName)))
-                    .then(files => retried(() => this.api.uploadFiles(this.projectId, this.task.id, files)));
+                    .then(files => this.retried(() => this.api.uploadFiles(this.projectId, this.task.id, files)));
             })
             .then(() => this.checkCanceled())
-            .then(() => this.api.startWorkset(this.projectId, this.task.id,
-                Object.assign({}, this.measurement, this.frames, {max_pitch: this.maxPitch}),
-                {plan_options: this.planOptions, frames: this.thermal}))
+            .then(() => this.makeWorkset())
             .then(w => ({task: this.task, dataset: this.dataset, workset: w.id, frames: this.frames, done: progress.done,
                          total: progress.total, thermal: this.thermal, oblique: this.result.oblique, converted: [],
                          ignored: [], failed: []}))
             .catch(e => this.removeTask().then(() => { throw e; }));
     }
 
+    // The task given to WebODM to process. Before it is sent again, the task is asked whether it was: only the answer
+    // may have been lost, and committing twice could start it twice
+    commit(){
+        const send = () => this.api.commit(this.projectId, this.task.id);
+        return this.retried(attempt => !attempt ? send() :
+            this.api.getTask(this.projectId, this.task.id).then(task => task.partial ? send() : task));
+    }
+
+    // The workset, likewise not started twice when only the answer was lost
+    makeWorkset(){
+        const send = () => this.api.startWorkset(this.projectId, this.task.id,
+            Object.assign({}, this.measurement, this.frames, {max_pitch: this.maxPitch}),
+            {plan_options: this.planOptions, frames: this.thermal});
+        return this.retried(attempt => !attempt ? send() :
+            this.api.worksetProgress(this.projectId, this.task.id).catch(e => {
+                if (e.status === 404) return send();
+                throw e;
+            }));
+    }
+
     cancel(){
         this.canceled = true;
+        this.waits.slice().forEach(end => end());
+    }
+
+    report(progress){
+        this.last = progress;
+        this.onProgress(Object.assign({}, progress, this.waits.length ? {waiting: true} : {}));
+    }
+
+    // A wait before a request is sent again, said in the progress; canceling ends it
+    pause(ms){
+        return new Promise(resolve => {
+            const end = () => {
+                clearTimeout(timer);
+                this.waits = this.waits.filter(w => w !== end);
+                resolve();
+            };
+            const timer = setTimeout(end, ms);
+            this.waits.push(end);
+            this.report(this.last || this.initialProgress());
+        }).then(() => this.checkCanceled());
+    }
+
+    retried(send){
+        return retried(send, ms => this.pause(ms));
     }
 
     checkCanceled(){
@@ -194,17 +234,29 @@ export default class ThermalUpload {
     convertAll(){
         let next = 0;
         const worker = () => {
-            if (this.canceled || next >= this.photos.length) return Promise.resolve();
+            if (this.canceled || this.unreachable || next >= this.photos.length) return Promise.resolve();
             const photo = this.photos[next++];
             const fields = this.dataset ? Object.assign({}, this.measurement, {dataset: this.dataset}) : this.measurement;
-            return retried(() => this.api.convert(this.projectId, this.task.id, photo, fields))
-                .then(res => this.record(photo, res.status, res.reason, res.image),
-                      e => this.record(photo, "failed", e.message))
+            return this.retried(() => this.api.convert(this.projectId, this.task.id, photo, fields))
+                .then(res => this.record(photo, res.status, res.reason, res.image), e => this.gone(e).then(gone => {
+                    if (gone) this.unreachable = e;
+                    else this.record(photo, "failed", e.message);
+                }))
                 .then(worker);
         };
         const workers = [];
         for (let i = 0; i < Math.min(this.concurrency, this.photos.length); i++) workers.push(worker());
-        return Promise.all(workers);
+        return Promise.all(workers).then(() => {
+            if (!this.unreachable || this.canceled) return;
+            throw new Error(`The server can't be reached any more (${this.unreachable.message}), with ${this.result.done} of ` +
+                `${this.result.total} photos sent: the task was not made. Check the connection, then start it again.`);
+        });
+    }
+
+    // Whether a photo failed because the server is gone, not for itself: it doesn't answer a small request either
+    gone(e){
+        if (!core.unanswered(e.status) || this.canceled) return Promise.resolve(false);
+        return this.api.display().then(() => false, err => core.unanswered(err.status));
     }
 
     record(photo, status, reason, image){
@@ -213,7 +265,7 @@ export default class ThermalUpload {
         else if (status === "ignored") r.ignored.push({name: photo.name, reason});
         else r.failed.push({name: photo.name, reason: reason || "Unknown error"});
         r.done++;
-        this.onProgress(Object.assign({}, r));
+        this.report(r);
     }
 
     uploadTextFiles(){
@@ -222,17 +274,25 @@ export default class ThermalUpload {
         this.result.converted.forEach(n => { converted[n] = true; });
         const names = this.photos.map(p => p.name).filter(n => converted[tiffName(n)]);
         return Promise.all(this.textFiles.map(f => withImagesRenamed(f, names)))
-            .then(files => retried(() => this.api.uploadFiles(this.projectId, this.task.id, files)));
+            .then(files => this.retried(() => this.api.uploadFiles(this.projectId, this.task.id, files)));
     }
 
     // The photos that are not converted, into the dataset, a few per request, one request at a time
     uploadOtherPhotos(){
         if (!this.dataset) return Promise.resolve();
         const photos = this.otherPhotos.filter(f => /\.jpe?g$/i.test(f.name || ""));
+        const progress = {done: 0, total: photos.length, converted: [], ignored: [], failed: this.result.failed, uploading: true,
+                          others: true};
         let chain = Promise.resolve();
+        if (photos.length) this.report(progress);
         for (let i = 0; i < photos.length; i += DATASET_BATCH){
             const batch = photos.slice(i, i + DATASET_BATCH);
-            chain = chain.then(() => this.checkCanceled()).then(() => retried(() => this.api.uploadToDataset(this.dataset, batch)));
+            chain = chain.then(() => this.checkCanceled())
+                .then(() => this.retried(() => this.api.uploadToDataset(this.dataset, batch)))
+                .then(() => {
+                    progress.done += batch.length;
+                    this.report(progress);
+                });
         }
         return chain;
     }

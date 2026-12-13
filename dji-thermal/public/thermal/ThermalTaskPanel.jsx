@@ -6,7 +6,7 @@ import { unitSystem } from 'webodm/classes/Units';
 import { _, interpolate } from 'webodm/classes/gettext';
 import MeasurementSettings from './MeasurementSettings';
 import { combineCameras, defaultUnit, requestData, startPalette, validate } from './measurement';
-import ThermalUpload, { leaveWarning } from './upload';
+import ThermalUpload, { leaveWarning, retried } from './upload';
 import serverApi from './serverApi';
 import { MAX_PITCH, PANEL_OPTIONS, byPitch, gimbalPitch, sameOptions } from './plan';
 
@@ -90,7 +90,8 @@ export default class ThermalTaskPanel extends React.Component {
                 (byModel[model] = byModel[model] || []).push(p);
             });
             const models = Object.keys(byModel);
-            return Promise.all(models.map(m => this.props.api.describe(byModel[m][0]).catch(e => ({thermal: false, reason: e.message}))))
+            // A request that fails says nothing about the photo: no camera is left out for it
+            return Promise.all(models.map(m => retried(() => this.props.api.describe(byModel[m][0]))))
                 .then(descriptions => {
                     let kept = [], unsupported = [];
                     const described = [];
@@ -114,7 +115,8 @@ export default class ThermalTaskPanel extends React.Component {
                         error: described.length ? "" : _("None of the files picked is a DJI thermal photo this plugin can convert.")
                     });
                 });
-        }).catch(e => this.update({phase: "editing", error: e.message}));
+        }).catch(e => this.update({phase: "editing", error: interpolate(
+            _("The photos could not be checked: %(error)s. Close this, then pick them again."), {error: e.message.replace(/\.$/, "")})}));
     }
 
     getFiles = () => this.state.photos.concat(this.props.files.textFiles);
@@ -345,8 +347,10 @@ export default class ThermalTaskPanel extends React.Component {
         const percent = p.total ? Math.round(p.done / p.total * 100) : 100;
         return (
             <div className="dji-thermal-progress">
-                <p>{interpolate(p.uploading ? _("Uploading %(done)s of %(total)s photos") : _("Converting %(done)s of %(total)s thermal photos"), {done: p.done, total: p.total})}
+                <p>{interpolate(p.others ? _("Uploading the other photos to the dataset: %(done)s of %(total)s") :
+                                p.uploading ? _("Uploading %(done)s of %(total)s photos") : _("Converting %(done)s of %(total)s thermal photos"), {done: p.done, total: p.total})}
                     {p.failed.length ? " " + interpolate(_("(%(count)s failed)"), {count: p.failed.length}) : ""}</p>
+                {p.waiting ? <p className="text-warning">{_("The server doesn't answer: trying again…")}</p> : ""}
                 <div className="progress">
                     <div className="progress-bar progress-bar-striped active" role="progressbar" style={{width: percent + "%"}}>{percent}%</div>
                 </div>

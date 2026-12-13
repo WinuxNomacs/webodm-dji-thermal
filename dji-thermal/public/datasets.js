@@ -363,7 +363,7 @@
             $("ta-new-progress").hidden = false;
             var pct = p.bytesTotal ? Math.round(p.bytesSent / p.bytesTotal * 100) : 0;
             $("ta-new-progress").querySelector(".progress-bar").style.width = pct + "%";
-            $("ta-new-progress-text").textContent = "Uploading " + p.sent + " of " + p.total + " images (" + pct + "%)";
+            $("ta-new-progress-text").textContent = core.uploadText(p);
         }
 
         function analyze() {

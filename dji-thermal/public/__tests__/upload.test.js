@@ -1,4 +1,15 @@
-import ThermalUpload, { GATEWAY_WAIT_MS, NO_IMAGES, RETRIES, leaveWarning, taskData } from "../thermal/upload";
+import ThermalUpload, { NO_IMAGES, RETRIES, leaveWarning, taskData } from "../thermal/upload";
+import core from "../analyzer_core";
+
+// The waits before a request is sent again, passed at once (their times are in `waits`, as they were asked for)
+const WAITS = core.RETRY_WAITS_MS.slice();
+let waits, timer;
+beforeEach(() => {
+    waits = [];
+    const real = global.setTimeout;
+    timer = jest.spyOn(global, "setTimeout").mockImplementation((f, ms) => { waits.push(ms); return real(f, 0); });
+});
+afterEach(() => timer.mockRestore());
 
 // jsdom's File has no text()
 function readText(file){
@@ -33,6 +44,9 @@ function fakeApi(answers = {}){
         }),
         uploadFiles: jest.fn(() => Promise.resolve({})),
         commit: jest.fn(() => Promise.resolve({id: "t1", partial: false})),
+        getTask: jest.fn(() => Promise.resolve({id: "t1", partial: true})),
+        display: jest.fn(() => Promise.resolve({})),
+        worksetProgress: jest.fn(() => Promise.reject(failure("Not found", 404))),
         removeTask: jest.fn(() => Promise.resolve()),
         taskDataset: jest.fn(() => Promise.resolve({id: "d1"})),
         uploadToDataset: jest.fn(() => Promise.resolve({})),
@@ -112,20 +126,73 @@ describe("a thermal task's upload", () => {
     });
 
     test("a batch WebODM's proxy answered for (WebODM restarting) is sent again after a wait", async () => {
-        const waits = [];
-        const timer = jest.spyOn(global, "setTimeout").mockImplementation((f, ms) => { waits.push(ms); f(); return 0; });
-        try {
-            const api = fakeApi();
-            api.uploadToDataset = jest.fn()
-                .mockImplementationOnce(() => Promise.reject(failure("502 Bad Gateway", 502)))
-                .mockImplementationOnce(() => Promise.reject(failure("503 Service Unavailable", 503)))
-                .mockImplementation(() => Promise.resolve({}));
-            const result = await upload(api, [photo("DJI_0001_T.JPG")], {frames: {normalize: true}}).start();
-            expect(api.uploadToDataset).toHaveBeenCalledTimes(3);
-            expect(waits).toEqual([GATEWAY_WAIT_MS, 2 * GATEWAY_WAIT_MS]);
-            expect(api.removeTask).not.toHaveBeenCalled();
-            expect(result).toMatchObject({workset: "w1"});
-        } finally { timer.mockRestore(); }
+        const api = fakeApi();
+        api.uploadToDataset = jest.fn()
+            .mockImplementationOnce(() => Promise.reject(failure("502 Bad Gateway", 502)))
+            .mockImplementationOnce(() => Promise.reject(failure("503 Service Unavailable", 503)))
+            .mockImplementation(() => Promise.resolve({}));
+        const result = await upload(api, [photo("DJI_0001_T.JPG")], {frames: {normalize: true}}).start();
+        expect(api.uploadToDataset).toHaveBeenCalledTimes(3);
+        expect(waits).toEqual(WAITS.slice(0, 2));
+        expect(api.removeTask).not.toHaveBeenCalled();
+        expect(result).toMatchObject({workset: "w1"});
+    });
+
+    test("a connection dropped for a while loses no photo: each waits, then is sent again, and the progress says so", async () => {
+        const api = fakeApi(), convert = api.convert, seen = [];
+        let down = 2 * 3;       // both photos under way, for three of their tries
+        api.convert = jest.fn((...args) => down-- > 0 ? Promise.reject(failure("Cannot reach the server", 0)) : convert(...args));
+        const photos = Array.from({length: 20}, (_, i) => photo("DJI_00" + String(i + 10) + "_T.JPG"));
+        const result = await upload(api, photos, {onProgress: p => seen.push(!!p.waiting)}).start();
+        expect([result.converted.length, result.failed]).toEqual([20, []]);
+        expect(waits.slice().sort((a, b) => a - b)).toEqual([WAITS[0], WAITS[0], WAITS[1], WAITS[1], WAITS[2], WAITS[2]]);
+        expect([seen[0], seen[seen.length - 1]]).toEqual([true, false]);
+    });
+
+    test("a server that stays away ends the upload without making a task of the photos that arrived", async () => {
+        const api = fakeApi(), convert = api.convert;
+        api.convert = jest.fn((p, t, file, f) => file.name === "DJI_0001_T.JPG" ? convert(p, t, file, f) :
+            Promise.reject(failure("Cannot reach the server", 0)));
+        api.display = jest.fn(() => Promise.reject(failure("Cannot reach the server", 0)));
+        const photos = Array.from({length: 9}, (_, i) => photo("DJI_000" + (i + 1) + "_T.JPG"));
+        await expect(upload(api, photos).start()).rejects.toThrow("with 1 of 9 photos sent: the task was not made");
+        expect(api.commit).not.toHaveBeenCalled();
+        expect(api.removeTask).toHaveBeenCalledWith(7, "t1");
+        expect(new Set(api.convert.mock.calls.map(c => c[2].name)).size).toBe(3);      // not each photo in turn
+    });
+
+    test("canceling ends a wait at once", async () => {
+        timer.mockImplementation((f, ms) => { waits.push(ms); return 0; });      // waits that never end
+        const api = fakeApi({"DJI_0001_T.JPG": failure("Cannot reach the server", 0)});
+        const u = upload(api, [photo("DJI_0001_T.JPG")], {onProgress: p => { if (p.waiting) Promise.resolve().then(() => u.cancel()); }});
+        await expect(u.start()).rejects.toThrow("Canceled");
+        expect(api.convert).toHaveBeenCalledTimes(1);
+    });
+
+    test("a task committed or a workset started, only the answer lost, is not committed or started twice", async () => {
+        let api = fakeApi();
+        api.commit = jest.fn(() => Promise.reject(failure("Cannot reach the server", 0)));
+        api.getTask = jest.fn().mockReturnValueOnce(Promise.resolve({id: "t1", partial: false}));
+        expect((await upload(api, [photo("DJI_0001_T.JPG")]).start()).task).toEqual({id: "t1", partial: false});
+        expect(api.commit).toHaveBeenCalledTimes(1);
+        expect(api.removeTask).not.toHaveBeenCalled();
+
+        api = fakeApi();
+        api.startWorkset = jest.fn(() => Promise.reject(failure("504 Gateway Timeout", 504)));
+        api.worksetProgress = jest.fn(() => Promise.resolve({id: "w1", status: "converting"}));
+        expect((await upload(api, [photo("DJI_0001_T.JPG")], {frames: {normalize: true}}).start()).workset).toBe("w1");
+        expect(api.startWorkset).toHaveBeenCalledTimes(1);
+
+        // Neither arrived: sent again
+        api = fakeApi();
+        api.commit = jest.fn().mockReturnValueOnce(Promise.reject(failure("Cannot reach the server", 0)))
+            .mockReturnValue(Promise.resolve({id: "t1", partial: false}));
+        await upload(api, [photo("DJI_0001_T.JPG")]).start();
+        expect(api.commit).toHaveBeenCalledTimes(2);
+        api = fakeApi();
+        api.startWorkset = jest.fn().mockReturnValueOnce(Promise.reject(failure("Cannot reach the server", 0)))
+            .mockReturnValue(Promise.resolve({id: "w2"}));
+        expect((await upload(api, [photo("DJI_0001_T.JPG")], {frames: {normalize: true}}).start()).workset).toBe("w2");
     });
 
     test("a batch the server refused is not sent again", async () => {
@@ -185,8 +252,10 @@ describe("a thermal task's upload", () => {
         const api = fakeApi();
         const others = [photo("DJI_0001_V.JPG"), photo("notes.pdf")]
             .concat(Array.from({length: 11}, (_, i) => photo("DJI_01" + String(i).padStart(2, "0") + "_V.JPG")));
+        const progress = [];
         const result = await upload(api, [photo("DJI_0001_T.JPG"), photo("DJI_0002_T.JPG")],
-                                    {keepPhotos: true, otherPhotos: others}).start();
+                                    {keepPhotos: true, otherPhotos: others, onProgress: p => progress.push([!!p.others, p.done, p.total])}).start();
+        expect(progress.filter(p => p[0])).toEqual([[true, 0, 12], [true, 10, 12], [true, 12, 12]]);
 
         expect(api.taskDataset).toHaveBeenCalledWith(7, "t1");
         expect(api.convert.mock.calls.map(c => c[3])).toEqual([{unit: "C", distance: "lrf", dataset: "d1"},
@@ -275,7 +344,7 @@ describe("a thermal task's upload", () => {
 
     test("harmonize normalizes too, and a workset that cannot start removes the task and its dataset", async () => {
         const api = fakeApi();
-        api.startWorkset = jest.fn(() => Promise.reject(new Error("Over quota")));
+        api.startWorkset = jest.fn(() => Promise.reject(failure("Over quota", 400)));
         await expect(upload(api, [photo("DJI_0001_T.JPG")], {frames: {harmonize: true}}).start()).rejects.toThrow("Over quota");
         expect(api.startWorkset.mock.calls[0][2]).toMatchObject({normalize: true, harmonize: true});
         expect(api.removeDataset).toHaveBeenCalledWith("d1");

@@ -59,6 +59,7 @@ LATE_SECONDS = 5                    # a heartbeat this late, or a job not starte
                                     # WebODM's worker whether it has the job (check_stale)
 STALE_SECONDS = 5 * 60              # where a busy worker may not answer: a started job silent this long lost its worker
 ASK_SECONDS = 0.8                   # how long the server waits for the worker's answer
+LOST_SECONDS = 15                   # a job neither with the worker nor in its queue this long is gone (check_stale)
 ASKED_SECONDS = 3                   # an answer is kept this long (the pages poll every 2 or 3 seconds)
 
 logger = logging.getLogger('app.logger')
@@ -364,6 +365,32 @@ def worker_has(celery_task_id):
     return has
 
 
+def queued(celery_task_id):
+    """Whether a job waits in the broker's queue, for a worker to take it; None when the broker doesn't answer"""
+    try:
+        from worker.celery import app
+        with app.pool.acquire(block=True, timeout=ASK_SECONDS) as connection:
+            messages = connection.default_channel.client.lrange(app.conf.task_default_queue, 0, -1)
+    except Exception:  # noqa: BLE001 - unreachable, or not Redis
+        return None
+    wanted = celery_task_id.encode()
+    return any(wanted in (m if isinstance(m, bytes) else str(m).encode()) for m in messages)
+
+
+def lost(task, rel, state):
+    """
+    Whether a job not started yet never will: the workers answered without it and it isn't in their queue either, which
+    is lost with WebODM's broker (restarted with WebODM: it keeps nothing). Only once so for LOST_SECONDS: a worker taking
+    it from the queue has it in neither for a moment.
+    """
+    celery_task_id = state['celery_task_id']
+    missing = worker_has(celery_task_id) is False and queued(celery_task_id) is False
+    since = age(state, 'missing_since')
+    if missing != (since is not None):
+        update_job(task, if_run=state.get('run_id'), rel=rel, missing_since=now() if missing else '')
+    return missing and since is not None and since >= LOST_SECONDS
+
+
 def waiting(state):
     """A job not started yet while no worker answered (see check_stale): it runs once WebODM's worker does"""
     return bool(state.get('waiting')) and not state.get('heartbeat_at')
@@ -374,7 +401,7 @@ def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
     A job that is gone is not left running: failed once Celery says so, or its heartbeat is LATE_SECONDS late (its
     worker stopped, restarted or crashed, which Celery never reports) and WebODM's worker doesn't have it, or none
     answers (where a busy worker may not answer, once the job is silent for STALE_SECONDS). A job not started yet has no
-    heartbeat: one queued while no worker answers is marked waiting, never failed.
+    heartbeat: one queued while no worker answers is marked waiting, and it fails only once its queue lost it (lost).
     """
     state = job(task, rel)
     if state['status'] != running:
@@ -386,10 +413,15 @@ def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
         has = worker_has(celery_task_id)
         # True: still running, its heartbeat held up (the dataset's lock held long, a busy worker)
         gone = has is False or (has is None and (portable.BUSY_WORKER_ANSWERS or beat > STALE_SECONDS))
+    late = beat is None and celery_task_id and (age(state, 'started_at') or 0) > LATE_SECONDS
     if gone:
         update_job(task, if_run=state.get('run_id'), rel=rel, status='failed', progress=0, run_id='', waiting=False,
                    error="The {} job stopped before it finished".format(what))
-    elif beat is None and celery_task_id and (age(state, 'started_at') or 0) > LATE_SECONDS:
+    elif late and lost(task, rel, state):
+        update_job(task, if_run=state.get('run_id'), rel=rel, status='failed', progress=0, run_id='', waiting=False,
+                   error="The {} job never started: WebODM was restarted while it waited its turn. Start it "
+                         "again".format(what))
+    elif late:
         unanswered = portable.BUSY_WORKER_ANSWERS and worker_has(celery_task_id) is None
         if unanswered != bool(state.get('waiting')):
             update_job(task, if_run=state.get('run_id'), rel=rel, waiting=unanswered)
@@ -496,7 +528,7 @@ def start_job(task, module, function, *args, rel=JOB_FILE, running='analyzing', 
     from app.plugins.worker import run_function_async
     run_id = uuid.uuid4().hex
     update_job(task, rel=rel, status=running, progress=0, error='', run_id=run_id, started_at=now(),
-               celery_task_id='', heartbeat_at='', waiting=False, **fields)
+               celery_task_id='', heartbeat_at='', missing_since='', waiting=False, **fields)
     module = __name__.rsplit('.', 1)[0] + '.' + module
     try:
         celery_task_id = run_function_async(run_job, module, function, str(task.pk), run_id, *args, rel=rel).task_id

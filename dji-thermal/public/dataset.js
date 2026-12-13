@@ -1175,18 +1175,20 @@
             return core.uploadFiles(fetchFn, url + "/upload", csrf, files, function (p) {
                 var pct = p.bytesTotal ? Math.round(p.bytesSent / p.bytesTotal * 100) : 0;
                 bar.querySelector(".progress-bar").style.width = pct + "%";
-                $("ta-add-progress-text").textContent = "Uploading " + p.sent + " of " + p.total + " images (" + pct + "%)";
+                $("ta-add-progress-text").textContent = core.uploadText(p);
             }, null, {signal: controller && controller.signal}).then(function (u) {
                 uploading = false;
                 controller = null;
                 bar.hidden = true;
                 unsent = u.failed;
-                return (u.saved && !u.canceled ? action(url + "/analyze", "Could not start the analysis.") : load()).then(function () {
+                // Not while some are missing: images can't be sent while the dataset is analyzed
+                return (u.saved && !u.canceled && !unsent.length ? action(url + "/analyze", "Could not start the analysis.") : load()).then(function () {
                     if (!unsent.length) return;
                     $("ta-add-failed-text").textContent = u.canceled ?
                         "Upload canceled: " + core.count(u.saved, "image was", "images were") + " sent and kept (analyze again to include them), " +
                         core.count(unsent.length, "image was", "images were") + " not sent." :
-                        core.failedText(unsent, u.reason);
+                        core.failedText(unsent, u.reason) + (u.saved ? " " + core.count(u.saved, "image", "images") +
+                            " arrived: send the others again, or analyze without them." : "");
                     $("ta-add-failed").hidden = false;
                 });
             });

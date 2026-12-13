@@ -32,6 +32,7 @@ whose own preference is each image's palette): chosen in DJI Thermal Task, or th
 import os
 import re
 import shutil
+import tempfile
 import time
 
 from django.core.exceptions import SuspiciousFileOperation
@@ -53,6 +54,7 @@ ANALYSIS_WAIT_SECONDS = 10 * 60     # a converted DJI Thermal Task's wait for th
 FROM_TAG = '.dji-thermal-from-'     # then the dataset's id; hidden, as datasets.TAG
 THERMAL_TASK_TAG = '.dji-thermal-task'  # a task made by the Thermal Task button (public/thermal/upload.js)
 TASK_FILE = 'task.json'
+INCOMING_PREFIX = '.dji-thermal-'     # the folder in a task's where the TIFFs replacing its images wait (use_for_parent)
 TASK_KEEPS = (TASK_FILE, measurements.FILE)    # what the task's thermal orthophoto keeps when its dataset goes (release)
 
 
@@ -158,9 +160,9 @@ def plan_options(task):
     return out
 
 
-def link_frames(task, cid, new_task):
-    """Puts the conversion's TIFFs in the new task's images folder: hard links where the storage allows, copies
-    otherwise. :return: how many"""
+def link_frames(task, cid, new_task, folder=None):
+    """Puts the conversion's TIFFs in the new task's images folder (or in folder): hard links where the storage allows,
+    copies otherwise. :return: how many"""
     src_dir = conversions.output_path(task, cid)
     os.makedirs(new_task.task_path(), exist_ok=True)
     count = 0
@@ -171,7 +173,7 @@ def link_frames(task, cid, new_task):
             continue
         if not os.path.isfile(src):
             continue
-        dst = new_task.get_image_path(name)
+        dst = new_task.get_image_path(name) if folder is None else os.path.join(folder, name)
         try:
             os.link(src, dst)
         except OSError:
@@ -334,7 +336,8 @@ def use_for_parent(task, cid, user=None, with_plan=False):
     """
     The conversion's TIFFs in the dataset's own task, in place of the images sent there before and what it processed
     from them, waiting for a processing node. Its options are kept; a task without any gets the plan's recommended ones,
-    and so does one with_plan (DJI Thermal Task's, left as its panel started them), over its own.
+    and so does one with_plan (DJI Thermal Task's, left as its panel started them), over its own. A task still partial
+    (a DJI Thermal Task whose own workset failed) no longer is: WebODM deletes those after CLEANUP_PARTIAL_TASKS hours.
     :return: the task
     :raises ValueError: the task is processing, or the TIFFs are no longer on the server
     """
@@ -343,14 +346,17 @@ def use_for_parent(task, cid, user=None, with_plan=False):
         t = Task.objects.select_for_update().get(pk=task.pk)
         if parent_busy(t):
             raise ValueError("The dataset's task is processing in WebODM: cancel it there first")
-        old_run = clear_parent(t)
-        count = link_frames(task, cid, t)
-        if count < MIN_FRAMES:
-            for name in t.scan_images():
-                os.remove(t.get_image_path(name))
-            t.save()
-            raise ValueError("The workset's TIFFs are no longer on the server")
+        os.makedirs(t.task_path(), exist_ok=True)
+        # The TIFFs are all there before anything of the task goes: a disk full or files gone leave it as it was
+        with tempfile.TemporaryDirectory(dir=t.task_path(), prefix=INCOMING_PREFIX) as incoming:
+            count = link_frames(task, cid, t, incoming)
+            if count < MIN_FRAMES:
+                raise ValueError("The workset's TIFFs are no longer on the server")
+            old_run = clear_parent(t)
+            for name in os.listdir(incoming):
+                os.replace(os.path.join(incoming, name), t.get_image_path(name))
         t.images_count = count
+        t.partial = False
         if not t.options or with_plan:
             recommended = [{'name': o['name'], 'value': o['value']} for o in plan_options(task) if o['recommended']]
             names = {o['name'] for o in recommended}

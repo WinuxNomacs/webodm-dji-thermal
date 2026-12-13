@@ -17,8 +17,18 @@ They're R-JPEGs from a camera dji-thermal-cli doesn't decode. See [Cameras](inde
 **"… photos could not be converted:"**, with a reason for each
 
 Those photos are left out and the task goes on with the others. The reason says what went wrong with the photo.
-"The server did not answer in time" or "Cannot reach the server": the photo was sent three times without an answer
-(a slow or dropped connection); add it to a new task once the connection is back.
+"The server did not answer in time" or "Cannot reach the server": the photo was sent several times without an answer,
+though the server answered for others.
+
+**"The server can't be reached any more (…): the task was not made."**
+
+The connection was lost, or WebODM stopped, for longer than the upload waits (about a minute and a half). The photos
+stay picked in the panel: start it again once WebODM answers.
+
+**"The photos could not be checked: …"**
+
+The server didn't answer when the panel asked about one photo of each camera. Close the panel, then pick the photos
+again.
 
 **"None of the photos could be converted: the task was not created."**
 
@@ -32,6 +42,10 @@ and the task starts once it's done. The workset failed, for the reason given, or
 Analyzer. The photos are kept in the dataset: create a workset there with the settings you want, then **Use for
 parent task** from its menu to put its images in the task (see
 [Trying several worksets in one task](quickstart-worksets.md#trying-several-worksets-in-one-task)).
+
+**Do this before the date the message gives.** WebODM deletes a task that has no images 72 hours after it was made,
+and with it the dataset: its photos and worksets. Once **Use for parent task** has put a workset's images in it, the
+task is kept.
 
 **"Converted, but the task didn't start: ..."**, with a **Start processing** button
 
@@ -77,6 +91,10 @@ WebODM's worker stopped while running it, for example when WebODM restarted or i
 tells the plugin it's alive every 2 seconds; one silent for 5 seconds that WebODM's worker no longer has, or with no
 worker answering, is marked so at the page's next update (on WebODM's native Windows install, where a busy worker may
 not answer, once silent for five minutes). A job still waiting its turn behind others is not. Start it again.
+
+**"The … job never started: WebODM was restarted while it waited its turn."**
+
+The job was waiting behind others when WebODM restarted, which empties its queue. Start it again.
 
 On WebODM's native Windows install, version 1.5.0 and earlier also said so of any job that ran for more than five
 minutes, and stopped it. Update the plugin, then restart WebODM.
