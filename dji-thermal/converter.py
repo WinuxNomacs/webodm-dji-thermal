@@ -52,8 +52,7 @@ def remove_stale_metadata(path, requirements):
     at path, where the pinned version is installed. WebODM installs a plugin's requirements with pip's --target,
     which replaces a package's code on an upgrade but leaves the old version's metadata beside the new one; packages
     read their version from it (dji-thermal-cli's __version__, written in the converted images), and would name the
-    old one. A line whose environment marker doesn't hold here (a pin for another WebODM's Python) is skipped, so the
-    version pinned for this Python is kept and the other one's metadata (left by an upgrade of WebODM) is removed.
+    old one. requirements.txt pins one version of each package, without environment markers.
     Returns the folders removed.
     """
     def canonical(name):
@@ -62,8 +61,8 @@ def remove_stale_metadata(path, requirements):
     pinned = {}
     with open(requirements) as f:
         for line in f:
-            m = re.match(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*==\s*([^\s;#]+)\s*(?:;([^#]*))?', line)
-            if m and (not m.group(3) or _marker_holds(m.group(3))):
+            m = re.match(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*==\s*([^\s#]+)', line)
+            if m:
                 pinned[canonical(m.group(1))] = m.group(2)
     found = {}
     for entry in os.listdir(path) if os.path.isdir(path) else []:
@@ -85,7 +84,7 @@ def built_for_another_python(path):
     """
     Whether the packages installed at path hold compiled modules (numpy's, Pillow's) built for another
     Python than this one. WebODM installs a plugin's requirements again only when requirements.txt changed or a package
-    is missing, by name: upgraded from 3.x (Python 3.9) to 4.0.0 (Python 3.14), it would keep the old ones, whose
+    is missing, by name: upgraded from 3.x (Python 3.9) to 4.x (Python 3.14), it would keep the old ones, whose
     compiled modules this Python can't load.
     """
     this = "{}{}".format(*sys.version_info[:2])
@@ -97,15 +96,6 @@ def built_for_another_python(path):
                 if m and m.group(1) != this:
                     return True
     return False
-
-
-def _marker_holds(marker):
-    """Whether a requirement's environment marker (python_version < "3.14", ...) holds for this Python"""
-    try:
-        from packaging.markers import Marker
-    except ImportError:     # pip's own copy: WebODM installs the requirements with pip
-        from pip._vendor.packaging.markers import Marker
-    return Marker(marker.strip()).evaluate()
 
 
 @contextmanager

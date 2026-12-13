@@ -1,7 +1,6 @@
 """
-What differs between the WebODM versions the plugin runs on, kept in one place: 3.3.2 (Python 3.9, Django 2.2,
-PostGIS, rio-tiler installed) and 4.0.0 (Python 3.14, Django 5.2, no GIS: a task's crop is GeoJSON, rio-tiler is
-WebODM's own trimmed copy, and its tiler has fewer colour maps).
+What the plugin reads of WebODM that can change between its versions, kept in one place (4.0.0 and later: no GIS, so
+a task's crop is GeoJSON; rio-tiler is WebODM's own trimmed copy, and its tiler has fewer colour maps).
 """
 import json
 import os
@@ -12,34 +11,27 @@ COLORMAPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'color
 
 
 def tiler():
-    """rio-tiler as WebODM reads its own rasters: its copy in app.vendor (4.0.0), else the installed package (3.3.2).
-    A namespace of COGReader, TileOutsideBounds and render."""
-    try:
-        from app.vendor.rio_tiler import errors, utils
-        from app.vendor.rio_tiler.io import COGReader
-    except ImportError:
-        from rio_tiler import errors, utils
-        from rio_tiler.io import COGReader
+    """rio-tiler as WebODM reads its own rasters, its copy in app.vendor: a namespace of COGReader, TileOutsideBounds
+    and render"""
+    from app.vendor.rio_tiler import errors, utils
+    from app.vendor.rio_tiler.io import COGReader
     return SimpleNamespace(COGReader=COGReader, TileOutsideBounds=errors.TileOutsideBounds, render=utils.render)
 
 
 def task_crop(task):
-    """
-    The task's crop as a shape (shapes.Shape, lon/lat), or None: a GeoJSON polygon in 4.0.0, a GEOS one in 3.3.2 (read
-    from its WKT: GEOS's GeoJSON goes through GDAL, which swaps the axes of EPSG:4326 with GDAL 3)
-    """
+    """The task's crop (GeoJSON, lon/lat) as a shape (shapes.Shape), or None"""
     crop = task.crop
     if crop is None:
         return None
     from . import shapes
-    crop = shapes.shape(crop) if isinstance(crop, dict) else shapes.from_wkt(crop.wkt)
+    crop = shapes.shape(crop)
     return None if crop.is_empty else crop
 
 
 def cutline(crop, dataset):
     """
     A crop's (a shapes.Shape polygon, lon/lat) outer ring in a raster's pixels as WKT, the cutline WebODM's tiles are read
-    with: as app.geoutils.geom_transform_wkt_bbox makes it, which takes a GEOS geometry in 3.3.2 and GeoJSON in 4.0.0
+    with, as app.geoutils.geom_transform_wkt_bbox makes it from GeoJSON
     :raises ValueError: not a polygon
     """
     import numpy as np
@@ -62,7 +54,7 @@ def _own_colormaps():
 def colormap_encoded(name):
     """
     A WebODM colour map's colours as its tiler gives them (0xRRGGBBAA integers): hot, rainbow and gray_r from the
-    plugin's copy (colormaps.json: WebODM 4.0.0's tiler no longer has them), with the plugin's own bwr, the others from
+    plugin's copy (colormaps.json: WebODM's tiler has them no longer since 4.0.0), with the plugin's own bwr, the others from
     WebODM's tiler
     :raises Exception: a name it doesn't have (rio-tiler's InvalidColorMapName)
     """
@@ -74,7 +66,7 @@ def colormap_encoded(name):
 
 
 def tiler_lacks(names):
-    """Of names (WebODM's colour maps), those WebODM's own tiler doesn't have (4.0.0's: hot, rainbow, gray_r), in
+    """Of names (WebODM's colour maps), those WebODM's own tiler doesn't have (4.x's: hot, rainbow, gray_r), in
     order: the Thermal Inspector draws a thermal orthophoto in those with the plugin's tiles"""
     return [name for name in names if not _tiler_has(name)]
 

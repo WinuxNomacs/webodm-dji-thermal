@@ -61,8 +61,8 @@ settings, palettes, installing, DJI's SDK), troubleshooting and the plugin's API
 
 ## Installing
 
-WebODM 3.3.2 or later (4.0.0 included), in Docker (Linux, Windows, macOS) or from its native Windows installer;
-checked on both.
+WebODM 4.0.0 or later, in Docker (Linux, Windows, macOS) or from its native Windows installer. On WebODM 3.x, stay on
+version 1.5.0 of the plugin, the last for it: see [Installing](docs/installing.md#webodm-3x).
 
 - **From WebODM's plugin list**: Administration > Plugins, find DJI Thermal Analyzer, install it.
 - **From a release**: download `dji-thermal-X.Y.Z.zip` from this repository's
@@ -71,8 +71,7 @@ checked on both.
   webpack of its own (its native Windows install has none).
 
 WebODM installs the plugin's requirements in the plugin's own folder: dji-thermal-cli, with numpy and Pillow at
-WebODM's own versions (those of its Python: 3.9 for WebODM 3.3.2, 3.14 for 4.0.0). Restart WebODM if it asks
-you to.
+WebODM's own versions. Restart WebODM if it asks you to.
 
 The plugin calls no outside service: photos are converted, analyzed and mosaicked on your WebODM server. The mosaic
 viewer's base layers are WebODM's own, loaded by your browser as on WebODM's other maps.
@@ -616,7 +615,7 @@ checked on a real flight; the others on DJI's Thermal SDK sample images only.
 
 The plugin is meant to be changed: fork it or send a pull request. **[Developing the plugin](docs/developing.md)**
 has the code's map (what each module and script does, how a request reaches WebODM's worker and back, where data
-is kept), how to run WebODM 4.0.0 and 3.3.2 with the plugin mounted (`dev/webodm.sh`), the tests, and recipes for
+is kept), how to run WebODM 4.0.0 and 4.1.1 with the plugin mounted (`dev/webodm.sh`), the tests, and recipes for
 the usual additions: a palette, a workset output, a measuring tool, a section in the Thermal Inspector's panel, an
 API route and a page.
 

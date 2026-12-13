@@ -70,7 +70,7 @@ class Gone(Exception):
 
 
 def now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+    return datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds')
 
 
 def is_dataset(task):
@@ -333,7 +333,7 @@ def job_gone(celery_task_id):
 def age(state, key):
     """How long ago a job's state time key was, in seconds, or None without one"""
     try:
-        return (datetime.datetime.now(datetime.timezone.utc) -
+        return (datetime.datetime.now(datetime.UTC) -
                 datetime.datetime.fromisoformat(state.get(key) or '')).total_seconds()
     except (TypeError, ValueError):
         return None

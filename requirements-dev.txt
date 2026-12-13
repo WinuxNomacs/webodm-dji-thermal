@@ -1,9 +1,8 @@
-# Host-only tools for the IDE and lint, pinned. The plugin itself runs in WebODM's own Python: 3.9 in WebODM 3.3.2
-# (ignored/WebODM-3.3.2), 3.14 in 4.0.0. This venv is 3.9, the oldest the plugin supports: the first four match 3.3.2's
-# requirements.txt, so Pylance sees the same APIs (GDAL's osgeo, WebODM's own, needs the system's GDAL: not here).
-# Install: uv venv --python 3.9 .venv && uv pip install -r requirements-dev.txt
-Django==2.2.27
-djangorestframework==3.13.1
-numpy==1.26.2
-pillow==11.3.0
+# Host-only tools for the IDE and lint, pinned. The plugin itself runs in WebODM's own Python, 3.14
+# in WebODM 4.0.0 and 4.1.1, and so does this venv. The first four match their requirements.txt, so Pylance sees the same APIs (GDAL's osgeo, WebODM's own, needs the system's GDAL: not here).
+# Install: uv venv --python 3.14 .venv && uv pip install -r requirements-dev.txt
+Django==5.2.18
+djangorestframework==3.18.3
+numpy==2.5.4
+pillow==13.0.0
 ruff==0.17.3

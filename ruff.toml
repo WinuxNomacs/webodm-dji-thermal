@@ -1,5 +1,5 @@
-# WebODM 3.3.2 runs Python 3.9 (4.0.0 runs 3.14): newer syntax (match, X | Y types, ...) is reported
-target-version = "py39"
+# WebODM 4.x runs Python 3.14
+target-version = "py314"
 line-length = 120
 extend-exclude = ["ignored"]
 

@@ -204,10 +204,10 @@ then, photos fail with this reason rather than being measured by the built-in po
 
 ## WebODM
 
-**"Failed to install requirements.txt" in WebODM's log, at every start (native Windows)**
+**The plugin isn't loaded, and WebODM's log says "webodmMinVersion is set to 4.0.0"**
 
-A bug of WebODM 3.3.2's native Windows install, fixed in WebODM 4.0.0. The packages are installed and the plugin
-works; WebODM only runs pip again at each start, which needs an internet connection.
+Your WebODM is a 3.x version. Upgrade it to 4.0.0 or later, or use version 1.5.0 of the plugin, the last for 3.x:
+[Installing](installing.md#webodm-3x).
 
 If something isn't covered here, [open an issue](https://github.com/WinuxNomacs/webodm-dji-thermal/issues) with
 what you did, what you saw, and WebODM's log.

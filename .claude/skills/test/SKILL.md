@@ -5,10 +5,9 @@ description: Run the DJI Thermal Analyzer plugin's checks (Ruff, ESLint, Jest, D
 
 # Tests and checks
 
-From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `dev/webodm.sh up`). The next release
-drops WebODM 3.x, so nothing is run on the 3.3.2 stack (`dt3-*`) any more:
+From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `dev/webodm.sh up`):
 
-1. **Ruff** (Python 3.9 syntax, the oldest WebODM's, and lint): `.venv/bin/ruff check .`
+1. **Ruff** (Python 3.14, WebODM 4.x's): `.venv/bin/ruff check .`
 2. **ESLint** (`dji-thermal/public`: `main.js` and the Analyzer's pages in ES5, `thermal/` in JSX): `npm run lint -- dji-thermal`
 3. **Jest**: `npm test` (add a path or `-t "<name>"` to run fewer).
 4. **Django**: `docker exec -w /webodm dt-webapp python manage.py test --noinput coreplugins.dji-thermal.tests.test_converter coreplugins.dji-thermal.tests.test_api coreplugins.dji-thermal.tests.test_sdk coreplugins.dji-thermal.tests.test_analyzer coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable`.
@@ -16,12 +15,15 @@ drops WebODM 3.x, so nothing is run on the 3.3.2 stack (`dt3-*`) any more:
    README), mounted by `dev/webodm.sh up`; they are skipped, naming the variable, when those are not set. Check
    before a merge (on a machine with the images) that the run's summary has only `skipped=3`: `test_portable`'s
    Windows-only tests, and those needing eventlet (WebODM's native Windows install has it).
-   Before a merge, also WebODM's plugin tests (`app.tests.test_plugins`). Never two Django runs at once in one
+   Before a merge, also WebODM's plugin tests (`app.tests.test_plugins`), and the same run on WebODM 4.1.1, in
+   `dt41-webapp` (`DT_WEBODM=4.1.1 dev/webodm.sh up`). On a fresh WebODM checkout, the first run fails WebODM's own
+   `test_plugin_loading` ("No module named 'app.media_test.plugins'"), since `app/media_test` isn't there yet: run
+   `app.tests.test_plugins` again. Never two Django runs at once in one
    stack: they share its test database.
    A test run starts WebODM in test mode, which adds a `test` plugin row to the dev database; until the webapp
    restarts, Administration > Plugins fails (500). Remove the row afterwards:
    `docker exec -w /webodm dt-webapp python manage.py shell -c "from app.plugins.functions import sync_plugin_db; sync_plugin_db()"`
-   (and in `dt3-webapp` after a run there).
+   (and in `dt41-webapp` after a run there).
 5. **WebODM's own Jest** (for changes to `ignored/WebODM`): `docker exec -w /webodm dt-webapp npx jest`. Some
    suites need the UI mocks first: `docker exec -w /webodm dt-webapp python manage.py test app.tests.test_generate_ui_mocks --noinput`
    (the label must come first).

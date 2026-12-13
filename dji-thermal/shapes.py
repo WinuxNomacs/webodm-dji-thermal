@@ -1,6 +1,6 @@
 """
 The shapes the plugin measures (the Thermal Inspector's regions and lines, a task's crop, the frame page's figures):
-GDAL's OGR geometries, with GEOS underneath, from WebODM's own GDAL (3.3.2 and 4.0.0, Docker and native Windows).
+GDAL's OGR geometries, with GEOS underneath, from WebODM's own GDAL (in Docker and on native Windows).
 The plugin installs no geometry package of its own: a compiled one, loaded by WebODM, can't be deleted on Windows
 while WebODM runs, which stops the plugin from being removed. Shape wraps a geometry with what the plugin reads of it.
 """
@@ -106,15 +106,6 @@ def shape(geojson):
     try:
         return Shape(_ogr().CreateGeometryFromJson(json.dumps(geojson)))
     except (TypeError, ValueError, RuntimeError):      # RuntimeError: GDAL's exceptions, when something turned them on
-        raise ShapeError("Invalid geometry") from None
-
-
-def from_wkt(wkt):
-    """A WKT geometry as a Shape
-    :raises ShapeError: not one"""
-    try:
-        return Shape(_ogr().CreateGeometryFromWkt(wkt))
-    except (TypeError, ValueError, RuntimeError):
         raise ShapeError("Invalid geometry") from None
 
 

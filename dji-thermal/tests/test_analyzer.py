@@ -316,7 +316,7 @@ class TestAnalysis(AnalyzerTestCase):
         url = "{}/{}".format(API, task.id)
 
         def ago(seconds):
-            return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)).isoformat()
+            return (datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=seconds)).isoformat()
 
         def get(has):
             with mock.patch.object(datasets, "worker_has", return_value=has) as asked:
@@ -363,7 +363,7 @@ class TestAnalysis(AnalyzerTestCase):
         task = self.create()
 
         def ago(seconds):
-            return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=seconds)).isoformat()
+            return (datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=seconds)).isoformat()
 
         def get(has, queued):
             with mock.patch.object(datasets, "job_gone", return_value=False), \
@@ -993,7 +993,7 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(second.astype(int).tolist(), [[0, 0, 1], [0, 0, 1], [1, 1, 0]])
 
     def test_the_browsers_colouring_fixtures_are_what_colouring_draws(self):
-        # The colours exactly; the floats to within rounding, which numpy's versions (WebODM 3.3.2's and 4.0.0's) do
+        # The colours exactly; the floats to within rounding, which numpy's versions do
         # differently in the last digit
         import json
         import math

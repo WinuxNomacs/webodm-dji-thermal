@@ -6,7 +6,7 @@ code, and these recipes show where.
 
 The plugin follows WebODM's [plugin development guide](https://docs.webodm.org/plugin-development-guide). It has no
 Django models or migrations (its data is kept in files and WebODM's data stores), it uses only the `PluginsAPI` hooks
-and server signals WebODM has, and it never changes WebODM itself. It runs on WebODM 3.3.2 and 4.0.0, in Docker
+and server signals WebODM has, and it never changes WebODM itself. It runs on WebODM 4.0.0 and later, in Docker
 (Linux, Windows, macOS) and from WebODM's native Windows installer.
 
 ## The code's map
@@ -37,7 +37,7 @@ Everything the plugin ships is in `dji-thermal/` (the plugin's id, and the relea
 | `correction.py` | The approximate correction for another emissivity and reflected temperature. |
 | `sdk.py`, `page.py` | DJI's own Thermal SDK, uploaded on the DJI Thermal page under Administration (`templates/sdk.html`). |
 | `shapes.py` | Shapes, with WebODM's own GDAL (OGR). Never Django's GEOS or a compiled package of the plugin's. |
-| `webodm_versions.py` | What differs between WebODM 3.3.2 and 4.0.0 (rio-tiler, a task's crop, the colour maps). Put any new difference here. |
+| `webodm_versions.py` | What the plugin reads of WebODM that can change between its versions (rio-tiler, a task's crop, the colour maps). Put any new difference here. |
 | `portable.py` | Files the web app and the worker share, handled alike on Linux, macOS and Windows. Put any OS difference here. |
 
 ### The pages (JavaScript)
@@ -159,22 +159,22 @@ What you need: Docker, Node (for Jest and ESLint) and [uv](https://docs.astral.s
 
    ```bash
    git clone https://github.com/WebODM/WebODM ignored/WebODM && git -C ignored/WebODM checkout v4.0.0
-   git -C ignored/WebODM worktree add ../WebODM-3.3.2 v3.3.2      # only to run 3.3.2 too
+   git -C ignored/WebODM worktree add ../WebODM-4.1.1 v4.1.1      # only to run 4.1.1 too
    ```
 
 2. `dev/webodm.sh up` runs WebODM 4.0.0 in dev mode on http://localhost:8002, with `dji-thermal/` mounted as one of
    its plugins: a change to the plugin's Python reloads the server, and a change to a script is live on the next
-   page load. The first start takes several minutes (WebODM's migrations and build). `DT_WEBODM=3.3.2
-   dev/webodm.sh up` runs 3.3.2 on port 8003. `dev/webodm.sh down`, `logs [service]` and `ps` do what they say.
+   page load. The first start takes several minutes (WebODM's migrations and build). `DT_WEBODM=4.1.1
+   dev/webodm.sh up` runs 4.1.1 on port 8003. `dev/webodm.sh down`, `logs [service]` and `ps` do what they say.
 3. WebODM's worker keeps the plugin's Python as it was when it started. After changing code a job runs, restart it
    (`docker restart dt-worker`).
 4. After changing `public/thermal/`, rebuild it:
    `docker exec -w /webodm/coreplugins/dji-thermal/public dt-webapp webpack-cli`.
-5. Host tools: `uv venv --python 3.9 .venv && uv pip install -r requirements-dev.txt`, then `npm ci`.
+5. Host tools: `uv venv --python 3.14 .venv && uv pip install -r requirements-dev.txt`, then `npm ci`.
 
 ## Testing
 
-- **Ruff** (Python 3.9 syntax, the oldest WebODM's): `.venv/bin/ruff check .`
+- **Ruff** (Python 3.14, WebODM 4.x's): `.venv/bin/ruff check .`
 - **ESLint**: `npm run lint -- dji-thermal`. `main.js` and the Analyzer's scripts are ES5, and `thermal/` is JSX.
 - **Jest** (the scripts, under jsdom): `npm test`. The tests are in `dji-thermal/public/__tests__/`.
 - **Django** (in the dev container, against WebODM itself):
@@ -185,7 +185,7 @@ What you need: Docker, Node (for Jest and ESLint) and [uv](https://docs.astral.s
     coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable
   ```
 
-  Run it in `dt3-webapp` too before you propose a change, since the plugin supports both versions. Never run two
+  Run it in `dt41-webapp` (WebODM 4.1.1) too before you propose a change, since the plugin is checked on both versions. Never run two
   test runs in one stack at once: they share its test database.
 
 The tests that need real R-JPEGs or DJI's SDK read them from your machine, set in an untracked `.env` at the repo
@@ -213,7 +213,7 @@ viewer also has its own palette for differences, `bwr` (`DIFFERENCE_PALETTE` in 
 
 - **One of WebODM's colour maps**: add its name to `COLORMAPS` in `conversions.py`. `mosaics.palette_list` and
   `palette_keys` give it to the viewers, and the `display` API gives it to the Preferences dialog and the Inspector.
-  If either WebODM version's tiler lacks it (4.0.0's has fewer), add its 256 colours (`RRGGBBAA`, index 0 to 255) to
+  If WebODM's tiler lacks it (4.x's has fewer than 3.x's had), add its 256 colours (`RRGGBBAA`, index 0 to 255) to
   `colormaps.json`, as for `hot`, `rainbow` and `gray_r`: `webodm_versions.colormap_encoded` reads that file first.
   Check it on a thermal orthophoto in the Inspector in both stacks. The Inspector colours the orthophoto in the
   browser from its values tiles; the name only rides in the layer's tile URL, which WebODM's layer panel reads but
@@ -352,7 +352,7 @@ Something else on the 3D page to colour and read (splats, another task's model) 
 
 ## Before proposing a change
 
-- Every test passes on WebODM 4.0.0 and 3.3.2, and Ruff and ESLint are clean.
+- Every test passes on WebODM 4.0.0 and 4.1.1, and Ruff and ESLint are clean.
 - The change works in a browser against the dev server, with the console free of new errors.
 - `README.md` and the page in `docs/` that describes what changed are updated, with new screenshots if the
   screens changed (`dev/screenshots.js`). Screenshots never show where a flight was (coordinates, addresses, a

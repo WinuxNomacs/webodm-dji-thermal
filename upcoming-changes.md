@@ -8,25 +8,13 @@
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
   2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x, V3 native Windows, V4 wrong or
-  missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" goes between V1 and V2: the second dev
-  stack then runs 4.1.1.
+  missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
 - **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
   finishes with its page open (with the release's other Windows checks). Once released: reply on issue 2 and close it
   (the user: no reply before).
-- **Drop WebODM 3.x** (the user, 2026-12-13: "With the next release we stop supporting WebODM version 3.*.* and only
-  carry 4.*.*+ versions going forward"): must be done before the next release, whichever it is; 1.5.0 is the last for
-  3.x. To be planned with the user first. What it touches:
-  - `manifest.json` `webodmMinVersion` 4.0.0. Read in 3.3.2's code: its plugin browser then shows "Requires WebODM
-    4.0.0" for the plugin, and a zip installed by hand isn't loaded (a warning in the log), so a 3.x user must stay on
-    1.5.0, from the GitHub releases: the README, `docs/installing.md` and the changelog say so.
-  - Code: `webodm_versions.py` (the installed rio-tiler, a GEOS crop), `requirements.txt`'s pins for Python under 3.14,
-    the tests' GEOS crops. Kept: `converter.built_for_another_python` (a user upgrading WebODM from 3.x to 4.x needs
-    it) and `colormaps.json` (4.x's tiler lacks those maps).
-  - Tools: `ruff.toml` and the `.venv` on Python 3.14, `requirements-dev.txt` at 4.x's versions, `dev/webodm.sh`'s 3.3.2
-    stack (its volumes deleted only if the user agrees), the `test` skill, `CLAUDE.md`.
-  - Docs: `README.md`, `docs/installing.md`, `docs/troubleshooting.md` (3.3.2's Windows entry), `docs/developing.md`.
 - **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
-  2026-11-28, 4.1.1 of 2026-12-02; the plugin was tested up to 4.0.0. Issue 2's log shows it loading and analyzing on
+  2026-11-28, 4.1.1 of 2026-12-02; the plugin was checked in a browser up to 4.0.0
+  (its Django tests pass on 4.1.1, on the :8003 dev stack, since "Drop WebODM 3.x"). Issue 2's log shows it loading and analyzing on
   4.1.0. To look at, from the 4.0.0 to 4.1.1 diff: the plugins' script and stylesheet URLs now carry `?v=<version>`, and
   the tiler and the 3D page changed. To be planned with the user first.
 - **No macOS testing before the release** (the user, 2026-11-08): "we'll forego any macOS testing needed prior to
@@ -42,6 +30,16 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **Drop WebODM 3.x** (`drop-webodm-3`; the user, 2026-12-13: "With the next release we stop supporting WebODM version
+  3.*.* and only carry 4.*.*+ versions going forward") — 2026-12-13, built. `webodmMinVersion` 4.0.0; gone: the
+  installed rio-tiler, GEOS crops (`shapes.from_wkt`), the pins and environment markers for Python under 3.14. Kept:
+  `converter.built_for_another_python` (a user upgrading WebODM from 3.x) and `colormaps.json` (4.x's tiler lacks
+  those maps). Ruff and the host's `.venv` are on Python 3.14, at 4.x's package versions. The second dev stack runs
+  4.1.1 (`DT_WEBODM=4.1.1`, :8003, `dt41-*`); the 3.3.2 stack's volumes were deleted on the user's word. Read in
+  3.3.2's code: its plugin list shows "Requires WebODM 4.0.0"; a later zip loaded by hand "installs" but isn't loaded,
+  isn't listed, and blocks 1.5.0's zip until its folder is deleted (`docs/installing.md`, "WebODM 3.x"). The next
+  changelog must say 1.5.0 is the last for 3.x. Tests: Django 281 on 4.0.0 and 282 on 4.1.1 with
+  `app.tests.test_plugins` (`skipped=3`), Jest 426.
 - **V1. Lost photos and uploads** (`lost-photos`) — 2026-12-13, built; the findings' numbers as in "Review of 2026-12-13".
   V1-1 `conversion_tasks.use_for_parent` takes the task out of the partial ones; `api.py` `deleted_at` and
   `WorksetProgress.jsx` say when WebODM deletes one whose workset failed, was canceled or didn't go in. V1-2 one retry
