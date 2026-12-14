@@ -136,6 +136,7 @@
         var publicUrl = page.getAttribute("data-public");
         var csrf = (page.querySelector("input[name=csrfmiddlewaretoken]") || {}).value;
         var $ = function (id) { return doc.getElementById(id); };
+        var once = core.oneAtATime();
         var table = $("ta-table"), body = $("ta-body"), message = $("ta-message"), filter = $("ta-project-filter"), search = $("ta-search");
         var dialog = $("ta-new-dialog");
         var say = core.notice($("ta-notice"));      // what an action answered, kept until the next one
@@ -258,9 +259,11 @@
                     });
                 });
             } else if (a.classList.contains("ta-analyze")) {
-                send(API + "datasets/" + d.id + "/analyze", "POST", {}).then(function (r) {
-                    if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not start the analysis.")));
-                    return load();
+                once(d.id, function () {
+                    return send(API + "datasets/" + d.id + "/analyze", "POST", {}).then(function (r) {
+                        if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not start the analysis.")));
+                        return load();
+                    });
                 });
             } else if (a.classList.contains("ta-delete")) {
                 core.ask(doc, "Delete dataset", core.deleteText(d), "Delete", "danger").then(function (yes) {

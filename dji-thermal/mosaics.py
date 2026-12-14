@@ -17,7 +17,7 @@ The viewer's source frame window reads the mosaic's JSON sidecar: its frame tabl
 offset) and frame models (dji-thermal-cli's FrameModels: where each frame saw a point).
     mosaic-job.json                the build's status, progress, stage, error and run id
     mosaics.json                   what was built (see build)
-    mosaics-new/                   while building: the new mosaics/ and viewer/ files, and for a workset with frames
+    mosaics-new-<run>/             while building: the new mosaics/ and viewer/ files, and for a workset with frames
                                    removed mosaic-frames/ (links to the frames it keeps); they replace those built
                                    before only once all are built (see replace), so a build that fails or is canceled
                                    leaves the mosaics as they were
@@ -77,7 +77,7 @@ KEPT_FILES = (measurements.FILE, measurements.FRAMES_FILE)
 # While a workset with frames removed builds its mosaics: links to the frames it keeps, as the dataset holds them
 FRAMES_DIR = "mosaic-frames"
 # Where a build writes, laid out as the conversion's folder, until it replaces the mosaics built before
-STAGING_DIR = 'mosaics-new'
+STAGING_DIR = 'mosaics-new'         # then -<run>: one canceled may still be writing when another is built
 PREVIEW_FILE = 'mosaic_preview.png'
 # What the workset's Mosaics table shows of a mosaic, as the build keeps it (where it is left out)
 SUMMARY_KEYS = ('frames', 'oblique', 'unusable', 'width', 'height', 'gsd_m', 'normalization', 'report')
@@ -193,22 +193,35 @@ def stage_fraction(d):
     return (d['step'] - 1 + part) / d['steps']
 
 
-def discard(task, cid):
+def staging(task, cid, run_id):
+    """The folder a run builds in (a short name: Windows' paths are limited)"""
+    return path(task, cid, '{}-{}'.format(STAGING_DIR, run_id[:8]))
+
+
+def left(task, cid):
+    """The folders of the builds that didn't finish (1.5.0's had no run id), and of the one running"""
+    try:
+        return [e.path for e in os.scandir(path(task, cid)) if e.name.startswith(STAGING_DIR) and e.is_dir()]
+    except OSError:
+        return []
+
+
+def discard(folder):
     """What a build that didn't finish wrote"""
-    shutil.rmtree(path(task, cid, STAGING_DIR), ignore_errors=True)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 class NotReplaced(OSError):
     """The mosaics built before are still in place (the message is for the user)"""
 
 
-def replace(task, cid):
+def replace(task, cid, staged):
     """
-    The mosaics built (in STAGING_DIR) in place of those built before, but the measurements saved on them and on the
+    The mosaics built (in staged) in place of those built before, but the measurements saved on them and on the
     frames; with the dataset locked, as the build's result is kept
     :raises NotReplaced: those before can't be moved (on Windows, one open in a download): they are left as they were
     """
-    staged, viewer = path(task, cid, STAGING_DIR), path(task, cid, VIEWER_DIR)
+    viewer = path(task, cid, VIEWER_DIR)
     old = tempfile.mkdtemp(prefix='old-', dir=staged)
     os.makedirs(viewer, exist_ok=True)
     os.makedirs(os.path.join(old, VIEWER_DIR))
@@ -225,7 +238,7 @@ def replace(task, cid):
                           "being downloaded, or open in another program, build them again once it is closed"
                           .format(e.strerror or e)) from None
     shutil.rmtree(path(task, cid, FRAMES_DIR), ignore_errors=True)
-    discard(task, cid)
+    discard(staged)
 
 
 def files(task, cid):
@@ -297,18 +310,18 @@ def linked_frames(root, jpegs, frames_dir):
     return kept
 
 
-def build(task, cid, write_progress):
+def build(task, cid, out_dir, write_progress):
     """
-    Builds a conversion's mosaics into STAGING_DIR, laid out as its folder (see result and replace).
+    Builds a conversion's mosaics into out_dir (the run's staging folder), laid out as its folder (see result and replace).
     :raises Canceled: the run is no longer wanted (checked at each progress write); MosaicError when no mosaic can be
         made, and whatever else goes wrong
     """
     conversions = conversions_module()
     dtc = converter.library()
-    root, out_dir = datasets.images_path(task), path(task, cid, STAGING_DIR)
+    root = datasets.images_path(task)
     if not datasets.image_files(task):
         raise RuntimeError("The dataset has no images")
-    discard(task, cid)
+    discard(out_dir)
     os.makedirs(os.path.join(out_dir, VIEWER_DIR), exist_ok=True)
 
     options = conversions.record(task, cid).get('settings') or conversions.DEFAULTS
@@ -413,6 +426,7 @@ def make(task_id, run_id, cid):
     if task is None or job(task, cid).get('run_id') != run_id:
         return {'canceled': True}
     state = {'written': time.time(), 'value': 0.0}
+    out_dir = staging(task, cid, run_id)
 
     def write_progress(value, now=False, stage=None):
         """The progress (at most every PROGRESS_INTERVAL, unless now) and the stage; stops when the run is gone. The
@@ -427,29 +441,29 @@ def make(task_id, run_id, cid):
 
     conversions = conversions_module()
     try:
-        built = build(task, cid, write_progress)
+        built = build(task, cid, out_dir, write_progress)
     except Canceled:
-        discard(task, cid)
+        discard(out_dir)
         conversions.left_behind(task, cid)
         return {'canceled': True}
     except Exception as e:  # noqa: BLE001 - shown on the conversion
         # Nothing of a failed build is kept: it is not shown, and would only count toward the quota; the mosaics built
         # before stay
-        discard(task, cid)
+        discard(out_dir)
         datasets.update_job(task, if_run=run_id, rel=job_rel, status='failed', error=str(e) or type(e).__name__,
                             progress=0, stage={}, run_id='', finished_at=datasets.now())
         conversions.left_behind(task, cid)
         return {'error': str(e)}
     try:
         kept = datasets.finish_job(task, run_id, built, rel=job_rel, result_rel=rel(cid, RESULT_FILE),
-                                   then=lambda: replace(task, cid), stage={})
+                                   then=lambda: replace(task, cid, out_dir), stage={})
     except OSError as e:        # NotReplaced, a full disk
-        discard(task, cid)
+        discard(out_dir)
         datasets.update_job(task, if_run=run_id, rel=job_rel, status='failed', error=str(e) or type(e).__name__,
                             progress=0, stage={}, run_id='', finished_at=datasets.now())
         return {'error': str(e)}
     if not kept:
-        discard(task, cid)
+        discard(out_dir)
         conversions.left_behind(task, cid)
         return {'canceled': True}
     datasets.update_size(task)
@@ -480,8 +494,10 @@ def cancel(task, cid):
 def check_stale(task, cid):
     datasets.check_stale(task, rel(cid, JOB_FILE), 'building', 'mosaic')
     # A build that stopped without a word (its worker stopped) leaves what it wrote, counted toward the quota
-    if os.path.isdir(path(task, cid, STAGING_DIR)) and job(task, cid)['status'] in ('ready', 'failed', 'canceled'):
-        discard(task, cid)
+    folders = left(task, cid)
+    if folders and job(task, cid)['status'] in ('ready', 'failed', 'canceled'):
+        for folder in folders:
+            discard(folder)
     return task
 
 

@@ -661,9 +661,13 @@
             }, core.unreachable);
         }
 
+        function typedIn(field) { return (doc.querySelector("[data-form=" + field + "]") || {}).value || ""; }
+
         // The form's Save: a drawn shape saved (then out of the drawn ones), or a saved one renamed
         function submitForm() {
-            var name = (doc.querySelector("[data-form=name]") || {}).value || "", comment = (doc.querySelector("[data-form=comment]") || {}).value || "";
+            var name = typedIn("name"), comment = typedIn("comment");
+            // The form may be closed, another opened or another frame shown before the answer comes
+            var mine = form, rel = frame;
             form.name = name;
             form.comment = comment;
             form.busy = true;
@@ -679,16 +683,20 @@
             showMeasure();
             showSaved();
             return request.then(function (r) {
+                if (form && form !== mine) {        // drawn again below: what is typed in it is kept
+                    form.name = typedIn("name");
+                    form.comment = typedIn("comment");
+                }
                 if (!r.ok) {
-                    form.busy = false;
-                    form.error = core.errorText(r.data, "Could not save it.");
+                    mine.busy = false;
+                    mine.error = core.errorText(r.data, "Could not save it.");
                 } else {
-                    if (form.kind !== "saved") {
-                        drawn[frame] = items().filter(function (i) { return i.id !== form.id; });
-                        savedShown = r.data.id;
-                        shownItem = null;
+                    if (mine.kind !== "saved") {
+                        drawn[rel] = (drawn[rel] || []).filter(function (i) { return i.id !== mine.id; });
+                        if (rel === frame) savedShown = r.data.id;
+                        if (shownItem === mine.id) shownItem = null;
                     }
-                    form = null;
+                    if (form === mine) form = null;
                     loadSaved();
                 }
                 showMeasure();

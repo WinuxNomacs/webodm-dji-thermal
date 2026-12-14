@@ -1459,6 +1459,25 @@ describe("a dataset's page", () => {
         expect(document.getElementById("ta-add-failed").hidden).toBe(true);
     });
 
+    it("lets go of the images that could not be sent once the dataset is analyzed without them", async () => {
+        const answers = [jsonResponse({error: "The dataset is busy"}, false), jsonResponse(Object.assign({}, DATASET, {analysis: ANALYSIS}))];
+        const fetchFn = server({
+            [URL5]: Object.assign({}, DATASET, {analysis: ANALYSIS}),
+            ["POST " + URL5 + "/upload"]: (url, opts) => paths(opts).includes("k_T.JPG") ? jsonResponse({}, false) : jsonResponse({saved: paths(opts).length}),
+            ["POST " + URL5 + "/analyze"]: () => answers.shift()
+        });
+        dataset.init(document, fetchFn);
+        await flush();
+        addImages(NAMES);
+        await settle();
+        click(document.getElementById("ta-analyze"));
+        await flush();
+        expect(document.getElementById("ta-add-failed").hidden).toBe(false);
+        click(document.getElementById("ta-analyze"));
+        await flush();
+        expect(document.getElementById("ta-add-failed").hidden).toBe(true);
+    });
+
     it("cancels adding images, keeping those already sent", async () => {
         const fetchFn = server({
             [URL5]: Object.assign({}, DATASET, {analysis: ANALYSIS}),
@@ -2700,6 +2719,56 @@ describe("the Analyzer's pages while a job runs", () => {
         expect(card(9).querySelector(".ta-task-message").textContent).toBe("No space");
         await poll();
         expect(card(9).querySelector(".ta-task-message").textContent).toBe("No space");
+    });
+
+    it("asks once however often Analyze or Build is pressed before the answer, so nothing is refused", async () => {
+        const hold = () => { const h = {}; h.route = () => new Promise(r => { h.answer = d => r({ok: true, status: 200, json: () => Promise.resolve(d)}); }); return h; };
+        const count = (fetchFn, c) => calls(fetchFn).filter(x => x === c).length;
+        const twice = async (fetchFn, button, post, h, d) => {
+            click(button());
+            click(button());
+            await ticks();
+            expect(count(fetchFn, post)).toBe(1);
+            h.answer(d);
+            await ticks();
+            // Answered: pressed again, it asks again
+            click(button());
+            await ticks();
+            expect(count(fetchFn, post)).toBe(2);
+        };
+        const ready = Object.assign({}, DATASET, {analysis: ANALYSIS, conversions: []});
+        let h = hold(), fetchFn = server({[URL5]: ready, ["POST " + URL5 + "/analyze"]: h.route});
+        dataset.init(document, fetchFn);
+        await ticks();
+        await twice(fetchFn, () => $("ta-analyze"), "POST " + URL5 + "/analyze", h, ready);
+
+        document.body.innerHTML = page('datasets.html');
+        h = hold();
+        fetchFn = server({[API + "datasets"]: {datasets: [DATASET], projects: []}, ["POST " + URL5 + "/analyze"]: h.route});
+        datasets.init(document, fetchFn);
+        await ticks();
+        await twice(fetchFn, () => document.querySelector(".ta-analyze"), "POST " + URL5 + "/analyze", h, DATASET);
+
+        document.body.innerHTML = page('viewer.html');
+        h = hold();
+        const none = Object.assign({}, CONVERSION, {mosaic_status: "", can_change: true, tabs: [], kinds: {}, dataset_name: "Roof"});
+        fetchFn = server({[C9 + "/mosaics"]: none, ["POST " + C9 + "/mosaics"]: h.route});
+        viewer.init({doc: document, fetchFn, loadLeaflet: () => Promise.resolve({}), basemaps: []});
+        await ticks();
+        await twice(fetchFn, () => $("ta-viewer-build"), "POST " + C9 + "/mosaics", h, none);
+    });
+
+    it("lets a selected file be removed once the job that held the images ends", async () => {
+        const d = status => Object.assign({}, DATASET, {analysis: ANALYSIS, defaults: DEFAULTS, conversions: [Object.assign({}, CONVERSION, {mosaic_status: status})]});
+        dataset.init(document, server({[URL5]: [d("building"), d("ready")]}));
+        await ticks();
+        click(document.querySelector('.ta-files tr[data-path="thermal/b_T.JPG"]'));
+        const remove = () => document.querySelector('.ta-file-detail [data-act="remove-files"]');
+        const row = document.querySelector('.ta-files tr[data-path="thermal/b_T.JPG"]');
+        expect(remove().disabled).toBe(true);
+        await poll();
+        expect(remove().disabled).toBe(false);
+        expect(document.querySelector('.ta-files tr[data-path="thermal/b_T.JPG"]')).toBe(row);
     });
 
     it("keeps the field typed in and the Files table as they are when a poll redraws the Worksets tab", async () => {

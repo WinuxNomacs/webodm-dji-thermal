@@ -370,3 +370,7 @@ class TestStaleMetadata(unittest.TestCase):
             plugin.check_requirements()
         install.assert_called_once()
         tidy.assert_called_once_with(plugin.get_python_packages_path(), plugin.get_path("requirements.txt"))
+
+    def test_webodm_is_told_to_restart_after_installing_the_plugin(self):
+        # Only the web process that installs it knows the plugin until then
+        self.assertTrue(get_plugin_by_name("dji-thermal", only_active=False).requires_restart())

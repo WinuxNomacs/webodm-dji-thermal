@@ -270,6 +270,9 @@ def analysis(task):
             _analyses.move_to_end(path)
             return kept[1]
     found = slashed(read_json(path), 'files')
+    if portable.SEP == '\\':
+        for finding in found.get('findings') or []:
+            finding['files'] = [portable.slashed(f) for f in finding.get('files') or []]
     with _analyses_lock:
         _analyses[path] = (stamp, found)
         _analyses.move_to_end(path)
@@ -423,6 +426,22 @@ def waiting(state):
     return bool(state.get('waiting')) and not state.get('heartbeat_at')
 
 
+def unasked(task, rel, state):
+    """Whether a running job has no Celery id to ask about and has been silent for STALE_SECONDS: the server stopped, or
+    its disk filled, between the job's state and its start"""
+    if state.get('celery_task_id'):
+        return False
+    silent = age(state, 'heartbeat_at')
+    if silent is None:
+        silent = age(state, 'started_at')
+    if silent is None:
+        try:
+            silent = time.time() - os.path.getmtime(data_path(task, rel))
+        except OSError:
+            return False
+    return silent > STALE_SECONDS
+
+
 def overdue(state):
     """Whether a running job is one to ask the worker about: its heartbeat late, or not started for as long"""
     beat = age(state, 'heartbeat_at')
@@ -444,13 +463,14 @@ def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
     worker stopped, restarted or crashed, which Celery never reports) and WebODM's worker doesn't have it, or none
     answers (where a busy worker may not answer, once the job is silent for STALE_SECONDS). A job not started yet has no
     heartbeat: one queued while no worker answers is marked waiting, and it fails only once its queue lost it (lost).
+    One without a Celery id can't be asked about (unasked).
     """
     state = job(task, rel)
     if state['status'] != running:
         return task
     celery_task_id = state.get('celery_task_id')
     beat = age(state, 'heartbeat_at')
-    gone = job_gone(celery_task_id)
+    gone = job_gone(celery_task_id) or unasked(task, rel, state)
     late = overdue(state)
     if not gone and beat is not None and late:
         has = worker_has(celery_task_id)

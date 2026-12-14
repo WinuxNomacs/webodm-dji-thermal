@@ -642,6 +642,17 @@
         return true;
     }
 
+    // A page's actions, one of each at a time: run() unless the one named is still waiting for its answer (a button
+    // pressed twice would be refused, its job running). A promise of run()'s answer, or of undefined
+    function oneAtATime() {
+        var waiting = {};
+        return function (name, run) {
+            if (waiting[name]) return Promise.resolve();
+            waiting[name] = true;
+            return run().then(function (r) { delete waiting[name]; return r; }, function (e) { delete waiting[name]; throw e; });
+        };
+    }
+
     // What a page's action answered (a refusal, or what was done), on a line of its own that a poll leaves alone:
     // a function of its HTML ("" hides it) and its class
     function notice(el) {
@@ -741,7 +752,7 @@
     var api = {
         escapeHtml: escapeHtml, formatBytes: formatBytes, formatDate: formatDate, formatNumber: formatNumber,
         statusLabel: statusLabel, severityLabel: severityLabel, kindLabel: kindLabel, uploadName: uploadName,
-        isImage: isImage, exifCamera: exifCamera, readCamera: readCamera, datasetName: datasetName, namingImage: namingImage, batches: batches, uploadFiles: uploadFiles, readJson: readJson, pollDelay: pollDelay, unreachable: unreachable, errorText: errorText, draw: draw, notice: notice,
+        isImage: isImage, exifCamera: exifCamera, readCamera: readCamera, datasetName: datasetName, namingImage: namingImage, batches: batches, uploadFiles: uploadFiles, readJson: readJson, pollDelay: pollDelay, unreachable: unreachable, errorText: errorText, draw: draw, notice: notice, oneAtATime: oneAtATime,
         framesPalette: framesPalette, unitOf: unitOf, userUnit: userUnit, unitSymbol: unitSymbol, convertTemp: convertTemp, convertDelta: convertDelta,
         formatTemp: formatTemp, formatDelta: formatDelta, stageText: stageText, mosaicLabel: mosaicLabel,
         batchTimeout: batchTimeout, RETRY_WAITS_MS: RETRY_WAITS_MS, unanswered: unanswered, uploadText: uploadText, failedText: failedText, median: median, count: count, deleteText: deleteText, dialog: dialog, ask: ask, askName: askName,

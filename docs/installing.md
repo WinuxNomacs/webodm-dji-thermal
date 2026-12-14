@@ -9,13 +9,15 @@ Both have been checked end to end: Docker on Linux, and the native installer on 
 
 ## From WebODM's plugin list
 
-Once the plugin is in WebODM's plugin directory: **Administration > Plugins**, find **DJI Thermal Analyzer** and install it.
+Once the plugin is in WebODM's plugin directory: **Administration > Plugins**, find **DJI Thermal Analyzer** and
+install it, then restart WebODM.
 
 ## From a release
 
 1. Download `dji-thermal-X.Y.Z.zip` from the
    [releases](https://github.com/WinuxNomacs/webodm-dji-thermal/releases). Its sha256 is given there.
 2. In WebODM: **Administration > Plugins > Load Plugin (.zip)**, and choose the zip.
+3. Restart WebODM. Until then only some of its web processes know the plugin, and its pages may answer "not found".
 
 The zip includes the plugin's built scripts, so WebODM needs no build tools of its own (the native Windows install
 has none).
@@ -35,7 +37,7 @@ the DJI Thermal page. From version 1.5.0 or earlier, restart WebODM instead, and
 ## What it installs
 
 WebODM installs the plugin's requirements in the plugin's own folder: dji-thermal-cli, with numpy and Pillow at
-WebODM's own versions. This needs an internet connection the first time. Restart WebODM if it asks you to.
+WebODM's own versions. This needs an internet connection the first time.
 
 The plugin calls no outside service: photos are converted, analyzed and mosaicked on your WebODM server. The maps'
 base layers are WebODM's own, loaded by your browser as on WebODM's other maps.

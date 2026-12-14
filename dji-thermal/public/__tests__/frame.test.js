@@ -579,6 +579,42 @@ describe("the frame page", () => {
         expect(pins(0)[0].tooltipOpts.className).toBe("dt-inspector-tip dt-inspector-saved-tip");
     });
 
+    it("takes a pin saved out of the drawn ones when its form was closed, or another pin's opened, before the answer", async () => {
+        for (const then of ["form-cancel", "next", "other"]) {
+            document.body.innerHTML = page();
+            const {server, L} = await start();
+            document.querySelector("[data-tool=pin]").click();
+            const pin = async at => {
+                L.maps[0].fire("click", {latlng: {lat: -0.5, lng: at}});
+                await settle();
+            };
+            await pin(0.5);
+            await pin(1.5);
+            const items = () => Array.from(document.querySelectorAll("#ta-frame-measure [data-item]"));
+            expect(items().length).toBe(2);
+            items()[0].querySelector("[data-act=save]").click();
+            document.querySelector("[data-form=name]").value = "First";
+            document.querySelector("[data-act=form-save]").click();
+            if (then === "form-cancel") document.querySelector("[data-act=form-cancel]").click();
+            else if (then === "next") $("ta-frame-next").click();
+            else {
+                items()[1].querySelector("[data-act=save]").click();
+                document.querySelector("[data-form=name]").value = "Second, typed";
+            }
+            await settle();
+            if (then === "next") {
+                $("ta-frame-prev").click();
+                await settle();
+            }
+            expect(server.saved.map(m => m.name)).toEqual(["First"]);
+            expect($("ta-frame-saved").textContent).toContain("First");
+            expect(items().length).toBe(1);
+            expect(items()[0].textContent).toContain("P2");
+            // The other pin's form stays open
+            expect((document.querySelector("[data-form=name]") || {}).value).toBe(then === "other" ? "Second, typed" : undefined);
+        }
+    });
+
     it("measures ΔT between two pixels clicked with ΔT, first of the tools, each spot labelled with its own, and saves it like the others", async () => {
         const {server, L} = await start();
         const tools = [...document.querySelectorAll("#ta-frame-measure [data-tool]")];

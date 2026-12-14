@@ -679,13 +679,16 @@
             });
         }
 
+        var once = core.oneAtATime();
         function post(url, failure) {
-            say("");
-            return fetchFn(url, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
-                .then(core.readJson, core.unreachable).then(function (r) {
-                    if (!r.ok) return say(esc(core.errorText(r.data, failure)));
-                    return load();
-                });
+            return once(url, function () {
+                say("");
+                return fetchFn(url, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
+                    .then(core.readJson, core.unreachable).then(function (r) {
+                        if (!r.ok) return say(esc(core.errorText(r.data, failure)));
+                        return load();
+                    });
+            });
         }
 
         $("ta-viewer-tabs").addEventListener("click", function (e) {
