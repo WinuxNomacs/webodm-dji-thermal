@@ -9,8 +9,6 @@
   order (the user, 2026-12-13); the details under "Review of
   2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows (done), V4 wrong or
   missing readings (done), V5 the Analyzer's pages (done), V6 server load (done). "Drop WebODM 3.x" came between V1 and V2 (done).
-- **GitHub issue 2** (the Windows heartbeat bug, fixed and checked): once released, reply on it and close it (the user: no
-  reply before).
 - **No macOS testing before the release** (the user, 2026-11-08): "we'll forego any macOS testing needed prior to
   release." WebODM's macOS installer runs it in Docker, so the Linux runs cover it ("Done: Linux, Windows and
   macOS"); Apple Silicon was checked without a Mac.
@@ -24,7 +22,7 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
-- **Release 2.0.0** (`release-review`, `release/2.0.0`) — 2026-12-14, published. The review of
+- **Release 2.0.0** (`release-review`, `release/2.0.0`) — 2026-12-14, published. GitHub issue 2 answered and closed. The review of
   the changes since 1.5.0 found 12 defects, none a wrong temperature, all fixed with tests but the task panel's Close
   (checked in a browser). Rehearsed from 1.5.0 on a throwaway WebODM 4.1.1, by deleting the plugin and loading the zip,
   and by the plugin list's update: what 1.5.0 saved is read the same. Installed afresh on 4.0.0, 4.1.1 and native
