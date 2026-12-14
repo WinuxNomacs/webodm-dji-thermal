@@ -197,6 +197,7 @@ dataset** button that brings you back to the dataset.
 
 **Use for parent task**, in a workset's menu, sends its TIFFs to the dataset's own task instead of a new one. You
 can then process one task again and again as you try worksets. The TIFFs replace the ones sent before, and what the
-task processed from them is removed; the dialog says what it replaces. This is refused while the task is processing.
+task processed from them is removed; the dialog says what it replaces. The task's GCP file, `geo.txt` and
+`image_groups.txt` are kept. This is refused while the task is processing.
 
 When the task has processed, measure on its map: [Measuring on the map](quickstart-inspector.md).

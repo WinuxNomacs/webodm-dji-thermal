@@ -378,7 +378,8 @@ its images when the workset or the dataset is deleted (the button then goes).
 instead of a new one, so one task is processed again and again as you try worksets:
 
 - The TIFFs replace the images sent there before, and what the task processed from them (its orthophoto, models and
-  other results) is removed; the dialog says what it replaces. It is refused while the task is processing.
+  other results) is removed; the dialog says what it replaces. Its GCP file, `geo.txt` and `image_groups.txt` are
+  kept. It is refused while the task is processing.
 - The task then waits for a processing node, as a new one does: the link in the message opens it on the dashboard,
   where **Set a processing node** sets its node and options. A task without options gets the plan's recommended ones;
   options you set there are kept the next time.
