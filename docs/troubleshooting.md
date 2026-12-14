@@ -154,6 +154,12 @@ see the plan's value.
 The thermal thumbnails are drawn from each frame's temperatures, on the server, in your palette. They're kept with
 the dataset, so the next views are quick; those nobody has viewed for two weeks are deleted (drawn again if viewed).
 
+**"The mosaics built before couldn't be replaced and are kept as they were"** (native Windows install)
+
+Windows doesn't let a file that is open be replaced: one of the workset's mosaics was being downloaded, or was open in
+another program, when the new ones were ready. Close it, then build the mosaics again. The mosaics built before are
+untouched.
+
 ## Thermal Inspector
 
 **No thermometer button on the map**
