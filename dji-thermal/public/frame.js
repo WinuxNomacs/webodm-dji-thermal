@@ -12,6 +12,7 @@
     var Regions = root.ThermalRegions || (typeof require !== "undefined" ? require("./regions") : null);
     var esc = function (t) { return core.escapeHtml(t); };
     var READOUT_HINT = "Move the cursor over the frame.";
+    var STEP_MS = 150;          // a held arrow key: the frame it rests on is asked for, not those passed
 
     // The parameters a frame can be measured again with: [field, label, step, a temperature, what the SDK says it
     // measured with (info.params, °C), what the camera recorded (info.recorded)]
@@ -340,13 +341,16 @@
             (state.changed && items.length ? '<div class="text-muted dt-inspector-hint">Measured with the parameters changed.</div>' : "");
     }
 
-    // The measurements saved on this frame (state: {saved, savedShown, form, canChange})
+    // The measurements saved on this frame (state: {saved, savedShown, form, canChange, loading, message (what failed)})
     function savedHtml(state, Inspector) {
+        var failed = state.message ? '<div class="text-danger dt-inspector-hint">' + esc(state.message) + "</div>" : "";
         if (!state.saved.length) {
+            if (state.loading) return '<div class="text-muted dt-inspector-hint">Loading…</div>';
+            if (failed) return failed;
             return '<div class="text-muted dt-inspector-hint">' + (state.canChange ? "None yet: a measurement's Save keeps it here for everyone who can view the project." : "None.") + "</div>";
         }
         var shown = state.saved.filter(function (m) { return m.id === state.savedShown; })[0];
-        return '<table class="table table-condensed dt-inspector-pins dt-inspector-regions"><tbody>' + state.saved.map(function (m) {
+        return failed + '<table class="table table-condensed dt-inspector-pins dt-inspector-regions"><tbody>' + state.saved.map(function (m) {
             var tool = TOOLS.filter(function (t) { return t[0] === m.shape; })[0] || TOOLS[0];
             return '<tr data-saved="' + esc(m.id) + '"' + (m === shown ? ' class="active"' : "") + '><td><i class="' + tool[1] + '"></i> ' +
                 '<a href="javascript:void(0)" data-act="show">' + esc(m.name) + "</a></td><td>" + itemValue(m.values, "C") + '</td><td class="text-right">' +
@@ -389,6 +393,8 @@
         try { thumbsOn = !root.localStorage || root.localStorage.getItem(THUMBS_KEY) !== "0"; } catch (e) { thumbsOn = true; }
         // The frame as converted and with the changes: figures (info) and values (tiles), each pane's
         var infos = [null, null], tiles = [null, null], changes = {}, typed = {}, changeError = null, withChanges = false;
+        // The frame those are of: not the one chosen while it is measured, nor when it can't be
+        var measured = null, stepping = null;
         var style = null, L = null, maps = [null, null], canvases = [null, null], overlays = [null, null], fitted = false;
         var point = null, drawing = null, syncing = false, n = 0;
         // Temperature On Pointer: each pane's temperature beside the pointer, as the user chose (off until they do)
@@ -403,7 +409,7 @@
         // The tools: the one on, the shapes drawn on each frame (kept while the page is open), the one shown in full,
         // the measurements saved on the frame and the form naming one
         var tool = null, drawTool = null, drawn = {}, counts = {}, shownItem = null, saved = [], savedShown = null, form = null;
-        var message = "", groups = [null, null], marker = null, savedAsked = 0, ids = 0;
+        var message = "", groups = [null, null], marker = null, savedAsked = 0, savedLoading = false, savedMessage = "", ids = 0;
 
         function status(text, cls) {
             $("ta-frame-status").className = "ta-status" + (cls ? " " + cls : "");
@@ -411,6 +417,20 @@
         }
 
         function changed() { return Object.keys(changes).length > 0; }
+        // The changes the shapes are measured with: none where the frame is only shown as converted
+        function applied() { return tiles[1] ? changes : {}; }
+        // The picture, its temperatures and tools are of the frame chosen; until then they are out of reach
+        function ready() { return measured !== null && measured === frame; }
+        function showBusy() {
+            [".ta-frame-panes", ".ta-viewer-panel"].forEach(function (q) {
+                var el = page.querySelector(q);
+                el.inert = !ready();
+                el.classList.toggle("ta-frame-busy", !ready());
+            });
+        }
+        function showFrame(on) {
+            page.querySelector(".ta-frame-panes").hidden = page.querySelector(".ta-viewer-panel").hidden = !on;
+        }
         function shown() { return listFrames(all, list); }
         function current() { return {tab: "frame", stats: infos[0] && infos[0].stats}; }
         function unit() { return meta.unit; }
@@ -454,6 +474,7 @@
                                                               attributionControl: false, keyboard: false});
             labels[i] = core.pointerLabel(doc, $("ta-frame-map-" + i));
             map.on("mousemove", function (e) {
+                if (!ready()) return;
                 var x = e.latlng.lng, y = -e.latlng.lat, t = tiles[0];
                 point = {x: x, y: y, inside: !!t && x >= 0 && y >= 0 && x < t.width && y < t.height};
                 showReadout();
@@ -464,7 +485,7 @@
             map.on("mouseout", function () { point = null; showReadout(); labels[i].hide(); });
             if (i === 0) {
                 map.on("click", function (e) {
-                    if (tool === "pin") add("pin", {type: "Point", coordinates: [e.latlng.lng, -e.latlng.lat]}, null);
+                    if (tool === "pin" && ready()) add("pin", {type: "Point", coordinates: [e.latlng.lng, -e.latlng.lat]}, null);
                 });
             }
             map.on("move", function () {
@@ -504,19 +525,20 @@
         function items() { return drawn[frame] || (drawn[frame] = []); }
         function limits() { return style ? isothermLimits(style.isotherm && style.isotherm.value, unit()) : null; }
         // What a shape is measured with: the changes applied and the isotherm shown
-        function measuredWith() { return JSON.stringify([changes, limits()]); }
+        function measuredWith() { return JSON.stringify([applied(), limits()]); }
 
         function showMeasure() {
             $("ta-frame-measure").innerHTML = measureHtml({tool: tool, items: items(), shown: shownItem, form: form, canChange: meta.can_change,
-                                                           changed: changed(), message: message}, Inspector);
+                                                           changed: !!tiles[1], message: message}, Inspector);
         }
         function showSaved() {
-            $("ta-frame-saved").innerHTML = savedHtml({saved: saved, savedShown: savedShown, form: form, canChange: meta.can_change, unit: unit()}, Inspector);
+            $("ta-frame-saved").innerHTML = savedHtml({saved: saved, savedShown: savedShown, form: form, canChange: meta.can_change, unit: unit(),
+                                                       loading: savedLoading, message: savedMessage}, Inspector);
         }
 
         // The shapes on both panes: those drawn (the one shown bolder) and those saved (dashed, green); each pin labelled
         function drawShapes() {
-            if (!L) return;
+            if (!L || !ready()) return;
             var shapes = items().map(function (i) { return {g: i.geometry, circle: i.circle, shape: i.shape, shown: i.id === shownItem, color: "#ff9800", name: i.label, res: i.res}; })
                 .concat(saved.map(function (m) { return {g: m.geometry, circle: m.circle, shape: m.shape, shown: m.id === savedShown, color: "#2e7d32", dash: "5 4",
                                                          name: m.name, res: m.values, saved: true}; }));
@@ -559,7 +581,7 @@
             var mine = item.asked = (item.asked || 0) + 1, rel = frame;
             item.loading = true;
             item.with = measuredWith();
-            var body = {frame: rel, changes: changes, geometry: item.geometry, isotherm: limits(), shape: item.shape === "delta" ? "delta" : undefined};
+            var body = {frame: rel, changes: applied(), geometry: item.geometry, isotherm: limits(), shape: item.shape === "delta" ? "delta" : undefined};
             return fetchFn(base + "/frame/region", {method: "POST", credentials: "same-origin",
                                                     headers: {"Content-Type": "application/json", "X-CSRFToken": csrf}, body: JSON.stringify(body)})
                 .then(core.readJson).then(function (r) {
@@ -619,8 +641,11 @@
         // The measurements saved on the frame
         function loadSaved() {
             var mine = ++savedAsked, rel = frame;
-            return fetchFn(base + "/frame/measurements?frame=" + encodeURIComponent(rel), {credentials: "same-origin"}).then(core.readJson).then(function (r) {
-                if (mine !== savedAsked || !r.ok) return;
+            return fetchFn(base + "/frame/measurements?frame=" + encodeURIComponent(rel), {credentials: "same-origin"}).then(core.readJson, core.unreachable).then(function (r) {
+                if (mine !== savedAsked) return;
+                savedLoading = false;
+                savedMessage = r.ok ? "" : "Could not load the saved measurements. " + core.errorText(r.data, "");
+                if (!r.ok) return showSaved();
                 saved = r.data.measurements || [];
                 if (!saved.some(function (m) { return m.id === savedShown; })) savedShown = null;
                 showSaved();
@@ -647,7 +672,7 @@
                 request = send(base + "/frame/measurements/" + form.id, "PATCH", {name: name, comment: comment});
             } else {
                 var item = items().filter(function (i) { return i.id === form.id; })[0];
-                request = send(base + "/frame/measurements", "POST", {name: name, comment: comment, shape: item.shape, frame: frame, changes: changes,
+                request = send(base + "/frame/measurements", "POST", {name: name, comment: comment, shape: item.shape, frame: frame, changes: applied(),
                                                                      geometry: item.geometry, circle: item.circle, isotherm: limits()});
             }
             showMeasure();
@@ -718,39 +743,57 @@
         }
 
         // The frame's figures and values, as converted and with the changes; a reply for a frame or changes no longer
-        // shown is dropped
+        // shown is dropped. One that can't be measured with the changes is shown as converted
         function measure() {
             var mine = ++n, rel = frame, wanted = [{}, changed() ? changes : null];
             status("Measuring the frame…", "text-muted");
             return Promise.all(wanted.map(function (c) {
-                if (!c) return Promise.resolve([null, null]);
+                if (!c) return Promise.resolve(null);
                 return Promise.all([
-                    fetchFn(frameApiUrl(base, "frame", rel, c), {credentials: "same-origin"}).then(core.readJson),
-                    Recolour.fetchValues(frameApiUrl(base, "frame/values", rel, c), fetchFn)
+                    fetchFn(frameApiUrl(base, "frame", rel, c), {credentials: "same-origin"}).then(core.readJson, core.unreachable),
+                    Recolour.fetchValues(frameApiUrl(base, "frame/values", rel, c), fetchFn).then(null, function () { return null; })
                 ]);
             })).then(function (found) {
                 if (mine !== n) return;
-                var failed = found.filter(function (f) { return f[0] && !f[0].ok; })[0];
-                if (failed) return status(esc(core.errorText(failed[0].data, "Could not measure the frame.")), "text-danger");
-                status("", "");
-                infos = found.map(function (f) { return f[0] ? f[0].data : null; });
-                tiles = found.map(function (f) { return f[1]; });
+                var failed = found.map(function (f) {
+                    return !f || (f[0].ok && f[1]) ? "" : f[0].ok ? "Could not measure the frame." : core.errorText(f[0].data, "Could not measure the frame.");
+                });
+                if (failed[0]) {
+                    infos = [null, null];
+                    tiles = [null, null];
+                    measured = null;
+                    showFrame(false);
+                    $("ta-frame-main").hidden = false;
+                    scrollList();
+                    return status(esc(failed[0]), "text-danger");
+                }
+                if (failed[1]) {
+                    changeError = {error: failed[1]};
+                    withChanges = false;
+                    status("Shown as converted: the frame could not be measured with the parameters changed.", "text-danger");
+                } else status("", "");
+                infos = found.map(function (f, i) { return f && !failed[i] ? f[0].data : null; });
+                tiles = found.map(function (f, i) { return f && !failed[i] ? f[1] : null; });
+                measured = rel;
+                showFrame(true);
+                showBusy();
                 if (!style) {
                     style = {palette: meta.default_palette, range: Viewer.defaultRange(current(), unit()), adjust: scale.defaultAdjust(),
                              isotherm: {mode: "", a: "", b: "", value: ""}};
                 }
                 render();
-            }, function () {
-                if (mine === n) status("Could not measure the frame.", "text-danger");
             });
         }
 
-        function render() {
-            var f = infos[0];
+        function showHead() {
             $("ta-frame-name").textContent = fileName(frame);
             var entry = all.filter(function (x) { return x.path === frame; })[0] || {};
             $("ta-frame-subtitle").textContent = [meta.dataset_name, meta.name, timeText(entry.time), frame !== fileName(frame) ? frame : ""]
                 .filter(Boolean).join(" · ");
+        }
+
+        function render() {
+            var f = infos[0];
             $("ta-frame-main").hidden = false;
             scrollList();
             $("ta-frame-title-0").hidden = $("ta-frame-pane-1").hidden = !tiles[1];
@@ -762,6 +805,7 @@
             showMeasure();
             return ctx.loadLeaflet().then(function (leaflet) {
                 L = leaflet;
+                if (!ready()) return;       // another frame chosen meanwhile
                 showPane(0);
                 if (tiles[1] || maps[1]) showPane(1);
                 if (maps[1]) maps[1].invalidateSize();
@@ -771,23 +815,41 @@
             });
         }
 
-        function choose(rel) {
+        // A frame shown; held: an arrow key held down, the frames passed are named only
+        function choose(rel, held) {
             if (drawTool) drawTool.cancel();
             drawTool = null;
             tool = null;
             shownItem = savedShown = form = null;
             frame = rel;
-            loadSaved();
+            n++;                // replies for the frame before are dropped
+            savedAsked++;
+            measured = point = null;
+            saved = [];
+            savedLoading = true;
+            savedMessage = "";
             typed = changesTyped(changes, unit());
             changeError = null;
-            keepUrl();
+            labels.forEach(function (l) { if (l) l.hide(); });
+            showHead();
             showList();
+            showBusy();
+            showReadout();
+            showSaved();
+            if (stepping) root.clearTimeout(stepping);
+            stepping = null;
+            if (!held) return ask();
+            stepping = root.setTimeout(function () { stepping = null; ask(); }, STEP_MS);
+        }
+        function ask() {
+            keepUrl();
+            loadSaved();
             return measure();
         }
 
-        function step(by) {
+        function step(by, held) {
             var paths = shown().map(function (f) { return f.path; }), i = paths.indexOf(frame) + by;
-            if (i >= 0 && i < paths.length) choose(paths[i]);
+            if (i >= 0 && i < paths.length) choose(paths[i], held);
         }
 
         function load() {
@@ -899,7 +961,11 @@
             if (act === "delete") {
                 return core.ask(doc, "Delete “" + m.name + "”?", "It is deleted for everyone who can view the project.", "Delete", "danger").then(function (yes) {
                     if (!yes) return;
-                    return send(base + "/frame/measurements/" + m.id, "DELETE").then(function () { return loadSaved(); });
+                    return send(base + "/frame/measurements/" + m.id, "DELETE").then(function (r) {
+                        if (r.ok) return loadSaved();
+                        savedMessage = core.errorText(r.data, "Could not delete it.");
+                        showSaved();
+                    });
                 });
             }
             showSaved();
@@ -917,7 +983,7 @@
         });
         $("ta-frame-download").addEventListener("click", function (e) {
             var b = e.target.closest ? e.target.closest("button") : null;
-            if (!b) return;
+            if (!b || !ready()) return;
             var i = withChanges && tiles[1] ? 1 : 0, stem = fileName(frame).replace(/\.[^.]*$/, "") + (i ? "-changed" : "");
             if (b.hasAttribute("data-download")) {
                 ctx.location.assign(frameApiUrl(base, "frame/download", frame, i ? changes : {}) + "&kind=" + b.getAttribute("data-download"));
@@ -941,7 +1007,7 @@
             if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || !frame || drawTool || e.altKey || e.ctrlKey || e.metaKey ||
                 /^(INPUT|SELECT|TEXTAREA)$/.test((e.target || {}).tagName || "")) return;
             e.preventDefault();
-            step(e.key === "ArrowLeft" ? -1 : 1);
+            step(e.key === "ArrowLeft" ? -1 : 1, e.repeat);
         });
 
         return load();
