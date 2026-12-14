@@ -270,13 +270,23 @@ def analysis(task):
         if kept and kept[0] == stamp:
             _analyses.move_to_end(path)
             return kept[1]
-    found = read_json(path)
+    found = slashed(read_json(path), 'files')
     with _analyses_lock:
         _analyses[path] = (stamp, found)
         _analyses.move_to_end(path)
         while len(_analyses) > ANALYSES_KEPT:
             _analyses.popitem(last=False)
     return found
+
+
+def slashed(record, *lists):
+    """A record whose files' paths (path, outputs) have /, for one written on Windows by 1.5.0 or earlier"""
+    if portable.SEP == '\\':
+        for f in [f for name in lists for f in record.get(name) or []]:
+            f['path'] = portable.slashed(f.get('path'))
+            if f.get('outputs'):
+                f['outputs'] = [portable.slashed(o) for o in f['outputs']]
+    return record
 
 
 def update_job(task, if_run=None, rel=JOB_FILE, **fields):
@@ -429,7 +439,7 @@ def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
 
 
 def image_files(task):
-    """The dataset's images: [(path within the dataset, bytes)]"""
+    """The dataset's images: [(path within the dataset, with /, bytes)]"""
     root = images_path(task)
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -438,7 +448,7 @@ def image_files(task):
             fp = os.path.join(dirpath, f)
             if not os.path.islink(fp) and not f.endswith(PART):
                 try:
-                    out.append((os.path.relpath(fp, root), os.path.getsize(fp)))
+                    out.append((portable.within(fp, root), os.path.getsize(fp)))
                 except OSError:
                     pass
     return out

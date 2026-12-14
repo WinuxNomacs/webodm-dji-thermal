@@ -30,6 +30,7 @@ import json
 import math
 import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -192,41 +193,38 @@ def stage_fraction(d):
     return (d['step'] - 1 + part) / d['steps']
 
 
-def remove(task, cid):
-    """A conversion's mosaics and the viewer's files, but the measurements saved on the mosaics and the frames (kept
-    there too, deleted only with the workset)"""
-    for d in (MOSAICS_DIR, FRAMES_DIR):
-        shutil.rmtree(path(task, cid, d), ignore_errors=True)
-    viewer = path(task, cid, VIEWER_DIR)
-    for name in os.listdir(viewer) if os.path.isdir(viewer) else []:
-        if name not in KEPT_FILES:
-            p = os.path.join(viewer, name)
-            if os.path.isdir(p) and not os.path.islink(p):
-                shutil.rmtree(p, ignore_errors=True)
-            else:
-                os.remove(p)
-    try:
-        os.remove(path(task, cid, RESULT_FILE))
-    except FileNotFoundError:
-        pass
-
-
 def discard(task, cid):
     """What a build that didn't finish wrote"""
     shutil.rmtree(path(task, cid, STAGING_DIR), ignore_errors=True)
 
 
+class NotReplaced(OSError):
+    """The mosaics built before are still in place (the message is for the user)"""
+
+
 def replace(task, cid):
-    """The mosaics built (in STAGING_DIR) in place of those built before, but the measurements saved on them and on
-    the frames; with the dataset locked, as the build's result is kept"""
-    remove(task, cid)
-    staged = path(task, cid, STAGING_DIR)
-    os.replace(os.path.join(staged, MOSAICS_DIR), path(task, cid, MOSAICS_DIR))
-    viewer = path(task, cid, VIEWER_DIR)
+    """
+    The mosaics built (in STAGING_DIR) in place of those built before, but the measurements saved on them and on the
+    frames; with the dataset locked, as the build's result is kept
+    :raises NotReplaced: those before can't be moved (on Windows, one open in a download): they are left as they were
+    """
+    staged, viewer = path(task, cid, STAGING_DIR), path(task, cid, VIEWER_DIR)
+    old = tempfile.mkdtemp(prefix='old-', dir=staged)
     os.makedirs(viewer, exist_ok=True)
-    for name in os.listdir(os.path.join(staged, VIEWER_DIR)):
-        if name not in KEPT_FILES:
-            portable.replace(os.path.join(staged, VIEWER_DIR, name), os.path.join(viewer, name))
+    os.makedirs(os.path.join(old, VIEWER_DIR))
+    built = path(task, cid, MOSAICS_DIR)
+    moves = [(built, os.path.join(old, MOSAICS_DIR))] if os.path.isdir(built) else []
+    moves += [(os.path.join(viewer, n), os.path.join(old, VIEWER_DIR, n)) for n in os.listdir(viewer) if n not in KEPT_FILES]
+    moves.append((os.path.join(staged, MOSAICS_DIR), built))
+    moves += [(os.path.join(staged, VIEWER_DIR, n), os.path.join(viewer, n))
+              for n in os.listdir(os.path.join(staged, VIEWER_DIR)) if n not in KEPT_FILES]
+    try:
+        portable.move_all(moves)
+    except OSError as e:
+        raise NotReplaced("The mosaics built before couldn't be replaced and are kept as they were ({}). If one is "
+                          "being downloaded, or open in another program, build them again once it is closed"
+                          .format(e.strerror or e)) from None
+    shutil.rmtree(path(task, cid, FRAMES_DIR), ignore_errors=True)
     discard(task, cid)
 
 
@@ -336,6 +334,7 @@ def build(task, cid, write_progress):
     # Both mosaics are one run of stages (dji-thermal-cli's "mosaic" events), each step counting the same in the
     # progress; a cancel takes effect at the next write
     def progress(event):
+        portable.let_others_in()
         if event.kind == 'mosaic':
             key = conversions.stage_key(event)
             write_progress(stage_fraction(event.data), now=key != state['stage'], stage=conversions.mosaic_stage(event))
@@ -432,8 +431,15 @@ def make(task_id, run_id, cid):
                             progress=0, stage={}, run_id='', finished_at=datasets.now())
         conversions.left_behind(task, cid)
         return {'error': str(e)}
-    if not datasets.finish_job(task, run_id, built, rel=job_rel, result_rel=rel(cid, RESULT_FILE),
-                               then=lambda: replace(task, cid), stage={}):
+    try:
+        kept = datasets.finish_job(task, run_id, built, rel=job_rel, result_rel=rel(cid, RESULT_FILE),
+                                   then=lambda: replace(task, cid), stage={})
+    except OSError as e:        # NotReplaced, a full disk
+        discard(task, cid)
+        datasets.update_job(task, if_run=run_id, rel=job_rel, status='failed', error=str(e) or type(e).__name__,
+                            progress=0, stage={}, run_id='', finished_at=datasets.now())
+        return {'error': str(e)}
+    if not kept:
         discard(task, cid)
         conversions.left_behind(task, cid)
         return {'canceled': True}

@@ -16,7 +16,7 @@ measured: its two spots' as measured; a region's as inspector.raster_region find
 import os
 import uuid
 
-from . import conversions, datasets
+from . import conversions, datasets, portable
 
 FILE = 'measurements.json'
 FRAMES_FILE = 'frame-measurements.json'
@@ -40,7 +40,12 @@ def frames_path(task, cid):
 
 def listed(path):
     found = datasets.read_json(path, [])
-    return found if isinstance(found, list) else []
+    if not isinstance(found, list):
+        return []
+    for m in found:
+        if isinstance(m, dict) and m.get('frame'):
+            m['frame'] = portable.slashed(m['frame'])       # one saved on Windows by 1.5.0 or earlier
+    return found
 
 
 def name_of(value):

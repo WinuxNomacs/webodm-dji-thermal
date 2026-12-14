@@ -26,7 +26,7 @@ import statistics
 import time
 import uuid
 
-from . import converter, datasets
+from . import converter, datasets, portable
 from .analysis import PROGRESS_INTERVAL, Canceled, clean, relative
 
 CONVERSIONS_DIR = 'conversions'
@@ -498,7 +498,7 @@ def job(task, cid):
 
 
 def results(task, cid):
-    return datasets.read_json(path(task, cid, RESULTS_FILE))
+    return datasets.slashed(datasets.read_json(path(task, cid, RESULTS_FILE)), 'files', 'removed')
 
 
 def removed_paths(task, cid):
@@ -577,7 +577,7 @@ def remove_images(task, paths, user):
     """
     if datasets.job(task)['status'] == 'analyzing':
         raise NotRemoved("Wait for the analysis to finish, or cancel it, before removing files")
-    images = {rel.replace(os.sep, '/') for rel, _ in datasets.image_files(task)}
+    images = {rel for rel, _ in datasets.image_files(task)}
     gone = sorted(set(paths) & images)
     if not gone:
         raise NotRemoved("None of these files is in the dataset")
@@ -601,7 +601,7 @@ def remove_images(task, paths, user):
     root = datasets.images_path(task)
     for rel in gone:
         try:
-            os.remove(os.path.join(root, *rel.split('/')))
+            os.remove(os.path.join(root, rel))
         except FileNotFoundError:
             pass
     with datasets.locked(task):
@@ -638,7 +638,7 @@ def output_files(task, cid):
         for f in sorted(filenames):
             fp = os.path.join(dirpath, f)
             if not os.path.islink(fp):
-                out.append(os.path.relpath(fp, root))
+                out.append(portable.within(fp, root))
     return out
 
 
@@ -754,6 +754,7 @@ def convert(task_id, run_id, cid):
         write(True, frames={'done': 0, 'total': len(frames)})
 
         def progress(event):
+            portable.let_others_in()
             if event.kind == 'mosaic':
                 key = stage_key(event)
                 write(key != state['stage'], stage=mosaic_stage(event, fraction=stage_fraction(event.data)))
