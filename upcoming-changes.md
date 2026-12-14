@@ -24,7 +24,7 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
-- **Release 2.0.0** (`release-review`, `release/2.0.0`) — 2026-12-14, prepared; the user pushes and tags. The review of
+- **Release 2.0.0** (`release-review`, `release/2.0.0`) — 2026-12-14, published. The review of
   the changes since 1.5.0 found 12 defects, none a wrong temperature, all fixed with tests but the task panel's Close
   (checked in a browser). Rehearsed from 1.5.0 on a throwaway WebODM 4.1.1, by deleting the plugin and loading the zip,
   and by the plugin list's update: what 1.5.0 saved is read the same. Installed afresh on 4.0.0, 4.1.1 and native
