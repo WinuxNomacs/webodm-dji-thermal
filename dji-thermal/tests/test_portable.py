@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portable.py")
 _spec = importlib.util.spec_from_file_location("portable", PATH)
@@ -32,6 +33,18 @@ with open(sys.argv[2], "a+") as f, portable.exclusive(f):
     print(time.monotonic() - start, flush=True)
 """
 
+# A process that writes a record again and again for 2 seconds, as a job's progress and heartbeat
+WRITE_RECORD = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("portable", sys.argv[1])
+portable = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(portable)
+end = time.monotonic() + 2
+while time.monotonic() < end:
+    with open(sys.argv[2] + ".part", "w") as f:
+        f.write("a record")
+    portable.replace(sys.argv[2] + ".part", sys.argv[2])
+"""
 # WebODM's native Windows worker: its threads are eventlet's green threads, in one OS thread. What follows runs in it.
 GREEN = """
 import eventlet
@@ -125,6 +138,28 @@ class TestPortable(unittest.TestCase):
         for _ in range(100):
             portable.let_others_in()
         self.assertLess(time.monotonic() - start, 100 * portable.BREATH)
+
+    def test_a_record_is_read_while_another_process_writes_it_all_the_time(self):
+        path = os.path.join(self.dir, "job.json")
+        with open(path, "w") as f:
+            f.write("a record")
+        with subprocess.Popen([sys.executable, "-c", WRITE_RECORD, PATH, path]) as writer:
+            while writer.poll() is None:
+                self.assertEqual(portable.read(path), "a record")
+
+    def test_a_record_being_replaced_is_read_once_it_is_on_windows(self):
+        refusals = [PermissionError(13, "Permission denied")] * 3
+        path = os.path.join(self.dir, "job.json")
+        with open(path, "w") as f:
+            f.write("a record")
+
+        def refuse(name):
+            if refusals:
+                raise refusals.pop()
+            return open(name)
+
+        with mock.patch.object(portable, "open", refuse, create=True), mock.patch.object(portable, "OPEN_HOLDS_FILES", True):
+            self.assertEqual(portable.read(path), "a record")
 
     def test_files_are_moved_all_or_none(self):
         a, b = os.path.join(self.dir, "a"), os.path.join(self.dir, "b")

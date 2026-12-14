@@ -1223,6 +1223,12 @@ class TestMosaics(AnalyzerTestCase):
         self.assertIn("build them again", mosaics.job(task, cid)["error"])
         self.assertEqual(mosaics.job(task, cid)["status"], "failed")
         self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        # A job file that can't be read says nothing: a build may be writing there
+        os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR))
+        with mock.patch.object(portable, "read", side_effect=PermissionError(13, "Permission denied")):
+            mosaics.check_stale(task, cid)
+        self.assertTrue(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        mosaics.discard(task, cid)
         # What a build left when its worker stopped is removed once it is known to have stopped
         os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR))
         mosaics.check_stale(task, cid)

@@ -136,7 +136,7 @@ class TestWhichSdk(SdkTestCase):
             with sdk.used_by_job():
                 pass
             close.assert_not_called()
-            with mock.patch.object(portable, "RUNNING_HOLDS_FILES", True):
+            with mock.patch.object(portable, "OPEN_HOLDS_FILES", True):
                 with sdk.used_by_job():
                     with sdk.used_by_job():
                         pass

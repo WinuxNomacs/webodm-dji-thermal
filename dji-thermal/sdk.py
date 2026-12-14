@@ -92,7 +92,7 @@ def used_by_job():
         yield
     finally:
         _jobs -= 1
-        if portable.RUNNING_HOLDS_FILES and not _jobs:
+        if portable.OPEN_HOLDS_FILES and not _jobs:
             _close(target_dir())
 
 

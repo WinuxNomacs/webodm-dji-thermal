@@ -96,8 +96,7 @@ def images_path(task):
 
 def read_json(path, default=None):
     try:
-        with open(path) as f:
-            return json.load(f)
+        return json.loads(portable.read(path))
     except (OSError, ValueError):
         return {} if default is None else default
 

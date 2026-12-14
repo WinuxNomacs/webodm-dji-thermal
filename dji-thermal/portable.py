@@ -15,9 +15,11 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
-# Whether a program that runs from a folder keeps it from being replaced or removed
-RUNNING_HOLDS_FILES = os.name == 'nt'
-# How long replace() waits for another process to close the file it replaces (Windows)
+# Whether a file that is open, or a folder a program runs from, can't be replaced or removed, nor a file opened while it
+# is replaced
+OPEN_HOLDS_FILES = os.name == 'nt'
+# How long replace() waits for another process to close the file it replaces, and read() for a file being replaced
+# (Windows)
 REPLACE_TRIES = 20
 REPLACE_WAIT = 0.05
 # How often exclusive() tries again for a lock another holds (Windows)
@@ -108,10 +110,27 @@ def replace(src, dst):
             os.replace(src, dst)
             return
         except PermissionError:
-            if os.name != 'nt':
+            if not OPEN_HOLDS_FILES:
                 raise
             time.sleep(REPLACE_WAIT)
     os.replace(src, dst)
+
+
+def read(path):
+    """
+    A text file's content. Windows refuses to open one in the instant another process replaces it (measured: 6 % of
+    the reads of a record written all the time, for up to 14 ms): tried again for about a second there.
+    """
+    for _ in range(REPLACE_TRIES - 1):
+        try:
+            with open(path) as f:
+                return f.read()
+        except PermissionError:
+            if not OPEN_HOLDS_FILES:
+                raise
+            time.sleep(REPLACE_WAIT)
+    with open(path) as f:
+        return f.read()
 
 
 def move_all(moves):

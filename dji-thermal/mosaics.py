@@ -471,7 +471,7 @@ def cancel(task, cid):
 def check_stale(task, cid):
     datasets.check_stale(task, rel(cid, JOB_FILE), 'building', 'mosaic')
     # A build that stopped without a word (its worker stopped) leaves what it wrote, counted toward the quota
-    if os.path.isdir(path(task, cid, STAGING_DIR)) and job(task, cid)['status'] != 'building':
+    if os.path.isdir(path(task, cid, STAGING_DIR)) and job(task, cid)['status'] in ('ready', 'failed', 'canceled'):
         discard(task, cid)
     return task
 
