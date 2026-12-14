@@ -8,7 +8,7 @@
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
   2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows (done), V4 wrong or
-  missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
+  missing readings (done), V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
 - **GitHub issue 2** (the Windows heartbeat bug, fixed and checked): once released, reply on it and close it (the user: no
   reply before).
 - **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
@@ -29,6 +29,15 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **V4: wrong or missing readings** (`wrong-readings`) — 2026-12-14, built. V4-0 mosaics are made of the workset's own
+  photos (`mosaics.worksets_jpegs`), and those an earlier version built with more say so (`mosaic_outdated`). V4-1, V4-3
+  and V4-5 the frame page: the picture, readings, tools and downloads are out of reach until they are the chosen
+  frame's (`frame.js` `ready`, `showBusy`); one that can't be measured says why in their place, with the list still
+  there; one refused with the parameters changed is shown as converted, with Clear; a held arrow key asks for the last
+  frame only. V4-2 a palette is asked for again after 1, 4 and 15 s, then said, with Try again. V4-4 only the last
+  point's photos are shown. V4-6 a failed delete, photos search or load of the saved measurements is said; a region is
+  measured again when the isotherm changed meanwhile. Tests: `frame.test.js`, `inspector.test.js`, `analyzer.test.js`,
+  `test_analyzer`. Checked live on 4.0.0 with the failures injected in the browser.
 - **V3: native Windows** (`native-windows`, `windows-sdk`; dji-thermal-cli 1.16.0) — 2026-12-13, built and checked on
   native Windows 4.1.0. DJI's SDK works in its worker, and is replaced or removed whole or not at all; its process ends
   after its use (the worker's with the last job, the web process's after 60 s or when the plugin is disabled), so the
@@ -3731,7 +3740,7 @@ each before fixing it, and see its test fail first.
   uses `/`.
 - V3-5 Building mosaics again while one is open can lose the old and the new (`mosaics.replace` deletes the old first).
 
-**V4. Wrong or missing readings**
+**V4. Wrong or missing readings** (built 2026-12-14, all of them; see Done)
 - V4-0 [E] Mosaics built again for a workset use every image the dataset has then, also those added after the workset was
   converted (`mosaics.build` scans the dataset and leaves out only the removed ones): its mosaics then show photos the
   workset has no temperatures of, and take longer (seen on Windows 2026-12-13: 433 photos for a workset of 216, 551 s

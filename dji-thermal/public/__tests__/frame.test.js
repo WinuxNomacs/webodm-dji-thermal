@@ -135,10 +135,12 @@ describe("the frame page", () => {
 
     // The server: the frames, a frame's figures and its values (a 2 × 1 frame: 15 and no data; 16.5 with the changes)
     function fakeServer() {
-        const calls = [], saved = [];
+        const calls = [], saved = [], server = {calls, saved, refuse: null};
         const json = (data, code) => Promise.resolve({ok: !code || code < 400, status: code || 200, json: () => Promise.resolve(data)});
         const fetchFn = jest.fn((url, opts) => {
             calls.push([url, opts]);
+            const refused = server.refuse && server.refuse(url, opts);
+            if (refused) return refused instanceof Error ? Promise.reject(refused) : json({error: refused}, 400);
             const body = opts && opts.body ? JSON.parse(opts.body) : null;
             if (url === BASE + "/frames") return json(FRAMES);
             if (url === BASE + "/frame/region" && body.shape === "delta") {
@@ -176,7 +178,7 @@ describe("the frame page", () => {
             const headers = {"X-Values-Offset": changed ? "16.5" : "15", "X-Values-Step": "1", "X-Values-Margin": "0", "X-Sharpen-Sigma": "1"};
             return Promise.resolve({ok: true, status: 200, headers: {get: k => headers[k]}, blob: () => Promise.resolve("blob")});
         });
-        return {fetchFn, calls};
+        return Object.assign(server, {fetchFn});
     }
 
     let puts;
@@ -370,6 +372,119 @@ describe("the frame page", () => {
         await settle();
         expect($("ta-frame-pane-1").hidden).toBe(true);
         expect($("ta-frame-new-workset")).toBeNull();
+    });
+
+    const panes = () => document.querySelector(".ta-frame-panes"), panel = () => document.querySelector(".ta-viewer-panel");
+    const type = (name, value) => {
+        const field = document.querySelector("#ta-frame-params input[name=" + name + "]");
+        field.value = value;
+        field.dispatchEvent(new Event("input", {bubbles: true}));
+    };
+
+    it("says why a frame can't be measured in place of its picture and temperatures, never another frame's", async () => {
+        const {server} = await start();
+        server.refuse = url => url.includes("b_T.JPG") && "The photo is damaged";
+        $("ta-frame-next").click();
+        await settle();
+        expect($("ta-frame-name").textContent).toBe("b_T.JPG");
+        expect($("ta-frame-status").textContent).toBe("The photo is damaged");
+        expect([panes().hidden, panel().hidden, $("ta-frame-list").hidden]).toEqual([true, true, false]);
+        $("ta-frame-next").click();
+        await settle();
+        expect([$("ta-frame-name").textContent, $("ta-frame-status").textContent]).toEqual(["c_T.JPG", ""]);
+        expect([panes().hidden, panel().hidden]).toEqual([false, false]);
+    });
+
+    it("lists the frames when the first one shown can't be measured, so another can be chosen", async () => {
+        const server = fakeServer(), L = fakeLeaflet();
+        server.refuse = url => url.includes("a_T.JPG") && new Error("no connection");
+        await frame.init({doc: document, fetchFn: server.fetchFn, loadLeaflet: () => Promise.resolve(L), location: {search: ""}});
+        await settle();
+        expect($("ta-frame-status").textContent).toContain("Could not reach the server");
+        expect([$("ta-frame-main").hidden, panes().hidden]).toEqual([false, true]);
+        document.querySelector("#ta-frame-list [data-path=\"sub/b_T.JPG\"]").click();
+        await settle();
+        expect([$("ta-frame-name").textContent, panes().hidden, L.maps.length]).toEqual(["b_T.JPG", false, 1]);
+    });
+
+    it("takes no click, temperature or download from the picture of the frame before while the next is measured", async () => {
+        const {server, L} = await start();
+        let answer;
+        const real = server.fetchFn.getMockImplementation();
+        server.fetchFn.mockImplementation((url, opts) => url.includes("/frame?frame=sub") ?
+            new Promise(r => { answer = () => r(real(url, opts)); }) : real(url, opts));
+        document.querySelector("[data-tool=pin]").click();
+        $("ta-frame-next").click();
+        await settle();
+        expect($("ta-frame-name").textContent).toBe("b_T.JPG");
+        expect([panes().inert, panel().inert, panes().classList.contains("ta-frame-busy")]).toEqual([true, true, true]);
+        L.maps[0].fire("mousemove", {latlng: {lat: -0.5, lng: 0.5}});
+        expect($("ta-frame-readout").textContent).not.toContain("15.00");
+        HTMLCanvasElement.prototype.toBlob = jest.fn();
+        $("ta-frame-png").click();
+        expect(HTMLCanvasElement.prototype.toBlob).not.toHaveBeenCalled();
+        answer();
+        await settle();
+        expect([panes().inert, panel().inert, panes().classList.contains("ta-frame-busy")]).toEqual([false, false, false]);
+        $("ta-frame-png").click();
+        expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledTimes(1);
+        delete HTMLCanvasElement.prototype.toBlob;
+    });
+
+    it("shows a frame as converted when it can't be measured with the parameters changed, says why, and clears them", async () => {
+        const {server, location} = await start();
+        server.refuse = url => url.includes("emissivity") && "Emissivity: out of this camera's range";
+        type("emissivity", "0.2");
+        $("ta-frame-apply").click();
+        await settle();
+        expect($("ta-frame-change-error").textContent).toBe("Emissivity: out of this camera's range");
+        expect($("ta-frame-status").textContent).toContain("as converted");
+        expect([panes().hidden, $("ta-frame-pane-1").hidden, $("ta-frame-new-workset")]).toEqual([false, true, null]);
+        expect(document.querySelector("#ta-frame-params input[name=emissivity]").value).toBe("0.2");
+        // What is drawn then is measured as the frame is shown
+        document.querySelector("[data-tool=pin]").click();
+        document.querySelector("[data-download=csv]").click();
+        expect(location.assign).toHaveBeenLastCalledWith(BASE + "/frame/download?frame=a_T.JPG&kind=csv");
+        $("ta-frame-next").click();
+        await settle();
+        expect([$("ta-frame-name").textContent, panes().hidden]).toEqual(["b_T.JPG", false]);
+        $("ta-frame-clear").click();
+        await settle();
+        expect([$("ta-frame-status").textContent, $("ta-frame-change-error").textContent, $("ta-frame-clear")]).toEqual(["", "", null]);
+    });
+
+    it("asks for the last frame only while an arrow key is held", async () => {
+        const {server} = await start();
+        server.calls.length = 0;
+        document.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", repeat: true}));
+        document.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", repeat: true}));
+        expect($("ta-frame-name").textContent).toBe("c_T.JPG");
+        expect(server.calls.length).toBe(0);
+        await new Promise(r => setTimeout(r, 250));
+        await settle();
+        expect(server.calls.map(c => c[0]).filter(u => u.includes("/frame?"))).toEqual([BASE + "/frame?frame=c_T.JPG"]);
+        expect(server.calls.some(c => c[0].includes("b_T.JPG"))).toBe(false);
+        expect(panes().inert).toBe(false);
+    });
+
+    it("says when a frame's saved measurements can't be loaded or one can't be deleted, never showing the frame before's", async () => {
+        const {server} = await start();
+        server.saved.push({id: "aaaaaaaaaaa1", name: "Vent", shape: "pin", geometry: {type: "Point", coordinates: [0.5, 0.5]},
+                           values: {valid: true, statistics: {count: 1, mean: 15}}, created_by: "admin", created_at: "2026-11-01T10:00:00Z"});
+        $("ta-frame-next").click();
+        await settle();
+        expect($("ta-frame-saved").textContent).toContain("Vent");
+        server.refuse = (url, opts) => opts && opts.method === "DELETE" && "Another user is changing them";
+        document.querySelector("#ta-frame-saved [data-act=delete]").click();
+        Array.from(document.querySelectorAll(".ta-dialog button, .modal button, [role=dialog] button")).filter(b => b.textContent === "Delete")[0].click();
+        await settle();
+        expect($("ta-frame-saved").textContent).toContain("Another user is changing them");
+        expect($("ta-frame-saved").textContent).toContain("Vent");
+        server.refuse = url => url.includes("/frame/measurements") && new Error("no connection");
+        $("ta-frame-next").click();
+        await settle();
+        expect($("ta-frame-saved").textContent).not.toContain("Vent");
+        expect($("ta-frame-saved").textContent).toContain("Could not load");
     });
 
     it("refuses parameters out of their limits without asking the server", async () => {

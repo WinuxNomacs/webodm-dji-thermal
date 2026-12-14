@@ -387,6 +387,8 @@ body:not(.leaflet-dragging) .leaflet-container.dt-pointer-plain.leaflet-grab{ cu
     background: rgba(128, 128, 128, .15); border-radius: 2px; }
 .ta-frame .ta-frame-download{ display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .ta-frame .ta-frame-panes{ flex: 1 1 auto; min-width: 0; display: flex; gap: 8px; }
+/* The frame before's picture and temperatures, while the one chosen is measured (a quick one shows no change) */
+.ta-frame .ta-frame-busy{ opacity: 0.35; pointer-events: none; transition: opacity 0s 0.25s; }
 .ta-frame .ta-frame-pane{ flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
 .ta-frame .ta-frame-pane-title{ font-size: 12px; font-weight: bold; margin-bottom: 2px; }
 .ta-frame .ta-frame-map{ flex: 1 1 auto; height: calc(100vh - 270px); background: #222; }

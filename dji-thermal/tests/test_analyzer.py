@@ -1776,7 +1776,7 @@ class TestRemovingFrames(AnalyzerTestCase):
             os.makedirs(os.path.dirname(f), exist_ok=True)
             with open(f, "w") as out:
                 out.write(f)
-        kept = mosaics.kept_frames(os.path.join(root, "images"), frames, {"c_T.jpg"}, os.path.join(root, "kept"))
+        kept = mosaics.linked_frames(os.path.join(root, "images"), frames[:2], os.path.join(root, "kept"))
         self.assertEqual([os.path.relpath(str(p), os.path.join(root, "kept")) for p in kept],
                          ["a_T.jpg", os.path.join("east", "b_T.jpg")])
         self.assertTrue(os.path.samefile(str(kept[1]), frames[1]))
@@ -1805,6 +1805,30 @@ class TestRemovingFrames(AnalyzerTestCase):
         # The viewer still finds the kept frames in the dataset
         self.assertEqual(self.client.get("{}/{}/conversions/{}/mosaics/as_converted/frames/0.png".format(
             API, task.id, cid)).status_code, status.HTTP_200_OK)
+
+    @skip_without("DJI_THERMAL_FLIGHT_DIR")
+    def test_a_flights_mosaics_built_again_after_photos_are_added_to_the_dataset_keep_to_the_worksets_own(self):
+        frames = flight_frames(6)
+        task = self.create()
+        with contextlib.ExitStack() as stack:
+            self.upload(task, [stack.enter_context(open(f, "rb")) for f in frames[:4]])
+        cid = self.client.post("{}/{}/conversions".format(API, task.id),
+                               {"name": "Nadir", "settings": {"outputs": ["temp_c:tiff"]}}, format="json").data["id"]
+        built = mosaics.result(task, cid)["frames"]
+        self.assertGreater(len(built), 2)
+        with contextlib.ExitStack() as stack:
+            self.upload(task, [stack.enter_context(open(f, "rb")) for f in frames[4:]])
+        self.assertEqual(self.client.post("{}/{}/conversions/{}/mosaics".format(API, task.id, cid)).status_code,
+                         status.HTTP_200_OK)
+        d = self.client.get("{}/{}/conversions/{}".format(API, task.id, cid)).data
+        self.assertEqual(d["mosaic_status"], "ready", d["mosaic_error"])
+        self.assertEqual(mosaics.result(task, cid)["frames"], built)
+        self.assertFalse(d["mosaic_outdated"])
+        # Mosaics an earlier version built with the added photos say so
+        record = mosaics.result(task, cid)
+        datasets.write_json(mosaics.path(task, cid, mosaics.RESULT_FILE),
+                            dict(record, frames=built + [os.path.basename(frames[4])]))
+        self.assertTrue(self.client.get("{}/{}/conversions/{}".format(API, task.id, cid)).data["mosaic_outdated"])
 
 
 class TestConversionTasks(AnalyzerTestCase):

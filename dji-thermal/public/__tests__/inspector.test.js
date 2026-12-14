@@ -576,6 +576,29 @@ describe("the Thermal Inspector's regions", () => {
         map.remove();
     });
 
+    it("measures a region again when the isotherm changed while it was measured", async () => {
+        const map = leafletMap();
+        const waiting = [];
+        const {ins, fetchFn, panel} = start(map, {[REGION]: (url, opts) => new Promise(r => {
+            const iso = JSON.parse(opts.body).isotherm;
+            waiting.push(() => r({ok: true, json: () => Promise.resolve(iso ?
+                Object.assign({}, STATS, {statistics: Object.assign({}, STATS.statistics, {isotherm_share: 0.25})}) : STATS)}));
+        })}, {L});
+        await ins.ready;
+        ins.open();
+        panel().querySelector('[data-mode="rectangle"]').click();
+        drawRectangle(map);
+        change(panel().querySelector('[data-act="isotherm-mode"]'), "above");
+        waiting.shift()();
+        await flush(); await flush();
+        expect(posts(fetchFn).map(b => b.isotherm)).toEqual([null, {low: 31, high: null}]);
+        waiting.shift()();
+        await flush(); await flush();
+        expect(panel().querySelector(".dt-inspector-shown").textContent).toContain("In the isotherm25.0 %");
+        expect(waiting.length).toBe(0);
+        map.remove();
+    });
+
     it("says when a region has no temperatures, and reads one the page left before its statistics", async () => {
         window.localStorage.setItem(inspector.regionsKey(["abc-1"]), JSON.stringify([
             {id: "a", label: "R1", shape: "polygon", geometry: {type: "Polygon", coordinates: [[[0.5, 0.5], [0.501, 0.5], [0.501, 0.501], [0.5, 0.5]]]},
@@ -776,6 +799,43 @@ describe("the Thermal Inspector's saved measurements and correction", () => {
         await flush(); await flush();
         expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Boiler roof"));
         expect(calls(fetchFn, "DELETE").length).toBe(1);
+        expect(panel().querySelector("[data-saved]")).toBe(null);
+        map.remove();
+    });
+
+    it("says when a saved measurement can't be deleted, or the saved ones can't be loaded, until they are", async () => {
+        const map = leafletMap();
+        const m = {id: "0123456789ab", name: "Vent", comment: "", shape: "pin", geometry: {type: "Point", coordinates: [0.5, 0.5]},
+                   values: {valid: true, temperature: 41.5, measured: 41.5}, isotherm: null, correction: null, created_by: "ana"};
+        let down = true, refuse = () => Promise.reject(new Error("no connection"));
+        const {ins, panel} = start(map, {["GET " + SAVED]: () => down ? Promise.reject(new Error("no connection")) :
+                                             jsonResponse({measurements: [m], can_change: true, baseline: BASELINE}),
+                                         ["DELETE " + SAVED + "/0123456789ab"]: () => refuse()}, {L, confirm: () => true});
+        await ins.ready; await flush();
+        ins.open();
+        expect(panel().textContent).toContain("Could not load the saved measurements of Roof survey");
+        expect(panel().textContent).not.toContain("None");
+        ins.state.correction = {on: true, emissivity: 0.5, reflected: 20};
+        ins.open();
+        expect(panel().textContent).not.toContain("doesn't record how it was measured");
+        ins.state.correction = {on: false};
+        down = false;
+        panel().querySelector('[data-act="saved-retry"]').click();
+        await flush(); await flush();
+        expect(panel().querySelector("[data-saved]").textContent).toContain("Vent");
+        expect(panel().textContent).not.toContain("Could not load");
+        panel().querySelector('[data-saved] [data-act="delete"]').click();
+        await flush(); await flush();
+        expect(panel().textContent).toContain("Could not delete “Vent”");
+        expect(panel().querySelector("[data-saved]")).not.toBe(null);
+        refuse = () => jsonResponse({detail: "You may not change it"}, false);
+        panel().querySelector('[data-saved] [data-act="delete"]').click();
+        await flush(); await flush();
+        expect(panel().textContent).toContain("You may not change it");
+        refuse = () => Promise.resolve({ok: true, json: () => Promise.reject(new Error("no content"))});
+        panel().querySelector('[data-saved] [data-act="delete"]').click();
+        await flush(); await flush();
+        expect(panel().textContent).not.toContain("You may not change it");
         expect(panel().querySelector("[data-saved]")).toBe(null);
         map.remove();
     });
@@ -1072,6 +1132,32 @@ describe("the Thermal Inspector's isotherms and legend", () => {
         await again.ins.ready;
         await flush();
         expect(again.ins.legend().hidden).toBe(true);
+    });
+
+    it("asks again for a palette that couldn't be loaded, and says so with Try again when it still can't", async () => {
+        const layer = tileLayer(TILES, THERMAL_TASK), map = fakeMap([layer]), waits = [];
+        let down = 2;
+        const {ins, fetchFn} = start(map, {[PALETTE]: () => down-- > 0 ? Promise.reject(new Error("no connection")) :
+            jsonResponse({name: "magma", color_map: INFERNO})}, {setTimeout: (f, ms) => { waits.push(ms); f(); }});
+        const asked = () => fetchFn.mock.calls.filter(c => c[0].indexOf("/palette?") !== -1).length;
+        await ins.ready;
+        for (let i = 0; i < 8; i++) await flush();
+        expect([waits, asked()]).toEqual([[1000, 4000], 3]);
+        expect(drawn(layer).colors).toEqual(INFERNO);
+
+        const second = tileLayer(TILES, THERMAL_TASK), map2 = fakeMap([second]);
+        down = 4;
+        const again = start(map2, {[PALETTE]: () => down-- > 0 ? jsonResponse({}, false) : jsonResponse({name: "magma", color_map: INFERNO})},
+                            {setTimeout: f => f()});
+        await again.ins.ready;
+        for (let i = 0; i < 10; i++) await flush();
+        again.ins.open();
+        expect(drawn(second)).toBe(null);
+        expect(again.panel().textContent).toContain("The colours of magma could not be loaded");
+        again.panel().querySelector('[data-act="palette-retry"]').click();
+        await flush(); await flush();
+        expect(drawn(second).colors).toEqual(INFERNO);
+        expect(again.panel().textContent).not.toContain("could not be loaded");
     });
 
     it("says the image's own lowest and highest temperatures under the legend when they reach beyond its colours", async () => {
@@ -1820,6 +1906,20 @@ describe("the Thermal Inspector's workset mosaics", () => {
         change(panel().querySelector('[data-act="mosaic-on"]'), false);
         expect(laid().length).toBe(0);
         expect(frameBox(map).hidden).toBe(true);
+        map.remove();
+    });
+
+    it("says so when the frames that saw a point can't be asked for", async () => {
+        const map = leafletMap();
+        const {ins, panel} = begin(map, [], {["GET " + BASE + "as_converted/frames"]: () => Promise.reject(new Error("no connection"))});
+        await ins.mosaicsReady;
+        ins.open();
+        openOverlays(panel());
+        change(panel().querySelector('[data-act="mosaic-on"]'), true);
+        ins.click({latlng: L.latLng(0.5, 0.5)});
+        await flush(); await flush();
+        expect(frameBox(map).hidden).toBe(false);
+        expect(frameBox(map).textContent).toContain("Could not find the frames here");
         map.remove();
     });
 

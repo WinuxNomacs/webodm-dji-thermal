@@ -629,8 +629,8 @@
     function correctionHtml(c, unit, sources, notice, fallback) {
         var v = c.on ? c : fallback || {}, off = c.on ? "" : " disabled";
         var unrecorded = !c.on ? "" : (sources || []).map(function (src) {
-            return src.loading || src.baseline ? "" : '<div class="text-muted dt-inspector-hint">' + escapeHtml(src.name) +
-                ": doesn't record how it was measured, so isn't corrected</div>";
+            return src.loading || src.baseline ? "" : '<div class="text-muted dt-inspector-hint">' + escapeHtml(src.name) + (src.failed ?
+                ": how it was measured could not be loaded, so it isn't corrected</div>" : ": doesn't record how it was measured, so isn't corrected</div>");
         }).join("");
         return '<div class="dt-inspector-correction"><label>Emissivity <input type="number" step="0.01" min="' + EMISSIVITY[0] + '" max="' + EMISSIVITY[1] +
             '" class="form-control input-sm" data-act="correction-emissivity" value="' + (typeof v.emissivity === "number" ? v.emissivity : "") + '"' + off + "></label>" +
@@ -984,12 +984,17 @@
 
     function savedHtml(state, unit) {
         var items = savedItems(state);
+        var failed = (state.onMap || []).map(function (k) { return state.sources[k]; }).filter(function (s) { return s && s.failed; });
+        var notice = (state.savedNotice ? '<div class="text-danger dt-inspector-hint">' + escapeHtml(state.savedNotice) + "</div>" : "") +
+            (failed.length ? '<div class="text-danger dt-inspector-hint">Could not load the saved measurements of ' +
+                escapeHtml(failed.map(function (s) { return s.name; }).join(", ")) + '. <a href="javascript:void(0)" data-act="saved-retry">Try again</a></div>' : "");
         if (!items.length) {
+            if (notice) return notice;
             var any = (state.onMap || []).some(function (k) { return state.sources[k] && state.sources[k].can_change; });
             return '<div class="text-muted dt-inspector-hint">' + (any ? "None yet: a pin's, region's or line's Save keeps it here for everyone who can view the project." : "None.") + "</div>";
         }
         var shown = items.filter(function (i) { return i.key === state.savedShown; })[0];
-        return '<table class="table table-condensed dt-inspector-pins dt-inspector-regions"><tbody>' + items.map(function (i) {
+        return notice + '<table class="table table-condensed dt-inspector-pins dt-inspector-regions"><tbody>' + items.map(function (i) {
             var icon = (Regions.TOOLS[i.m.shape] || {}).icon;
             return '<tr data-saved="' + escapeHtml(i.key) + '"' + (i === shown ? ' class="active"' : "") + '><td><i class="' + icon + '"></i> ' +
                 '<a href="javascript:void(0)" data-act="goto" title="Show on the map">' + escapeHtml(i.m.name) + "</a></td><td>" + savedValue(i.m, unit) +
@@ -1121,6 +1126,8 @@
                 options.map(function (o) {
                     return '<option value="' + escapeHtml(o[0]) + '"' + (o[0] === current ? " selected" : "") + ">" + escapeHtml(o[1]) + "</option>";
                 }).join("") + "</select></label>" : "") +
+            ((state.palettesFailed || []).length ? '<div class="text-danger dt-inspector-hint">The colours of ' + escapeHtml(state.palettesFailed.join(", ")) +
+                ' could not be loaded, so the layer isn\'t drawn. <a href="javascript:void(0)" data-act="palette-retry">Try again</a></div>' : "") +
             (state.plain ? '<div class="text-muted dt-inspector-hint">Orthophotos as WebODM draws them; the photos as the camera saved them.</div>' : "") +
             scaleHtml(state.scale, state, unit) + "</div>" +
             correctionHtml(state.correction, unit, (state.onMap || []).map(function (k) { return state.sources[k]; }).filter(Boolean),
@@ -1144,6 +1151,7 @@
     }
 
     var FIELDS = "a, button, input, select, textarea, label";      // a press on these is theirs, not a drag
+    var PALETTE_RETRY_MS = [1000, 4000, 15000];                     // a palette that couldn't be loaded is asked for again after these
     var NARROW = 768;                                               // a map narrower than this (px): the frames window over the panel
     var FRAMES_WIDTH = 300, FRAMES_GAP = 8;                         // the source frames window beside the panel (px)
 
@@ -1166,7 +1174,7 @@
                      notice: "", display: null, palette: "", plain: false, isotherm: loadIsotherm(storage, ikey), isothermNotice: "",
                      legendVisible: false, pointerTemperature: true, mosaics: null, laid: {}, orthos: null, orthoLaid: {}, overlaysOpen: {}, frames: false, pick: null,
                      correction: {on: false}, correctionNotice: "", sources: {}, onMap: [], savedVisible: true,
-                     savedShown: null, form: null, savable: {}, scale: null, rangeError: "",
+                     savedShown: null, savedNotice: "", palettesFailed: [], form: null, savable: {}, scale: null, rangeError: "",
                      split: {vertical: true, at: 0.5}};
         var project = projectOf(args.tiles, deps.path !== undefined ? deps.path : root.location && root.location.pathname);
         var search = deps.search !== undefined ? deps.search : root.location && root.location.search;
@@ -1193,6 +1201,7 @@
                 state.savable[r.id] = measured && !acrossLayers(r) && canSaveAt(regionBounds(r).getCenter());
             });
             state.scale = scaleState();
+            state.palettesFailed = failedPalettes();
             state.correctionDefault = correctionDefault();
             // A number or text field being typed in or stepped keeps the focus as the panel is drawn again
             var active = doc.activeElement, act = active && panel.contains(active) && /^(number|text)$/.test(active.type || "") &&
@@ -1232,14 +1241,21 @@
                     if (r.ok) {
                         assign(src, {measurements: r.data.measurements || [], can_change: !!r.data.can_change, baseline: r.data.baseline || null,
                                      palette: r.data.palette || "", photos: !!r.data.photos});
-                    }
-                }, function () {}).then(function () {
+                    } else src.failed = true;
+                }, function () { src.failed = true; }).then(function () {
                     src.loading = false;
                     openInTaskPalette();
                     correctionChanged();
                     drawSaved();
+                    if (src.failed) render();
                 });
             });
+        }
+        // Those that couldn't be loaded, asked for again
+        function retrySources() {
+            Object.keys(state.sources).forEach(function (k) { if (state.sources[k].failed) delete state.sources[k]; });
+            loadSources();
+            render();
         }
         function canSaveAt(latlng) {
             var t = thermalLayerAt(map, latlng), src = t && state.sources[layerSource(t).key];
@@ -1376,18 +1392,37 @@
 
         function topLayer() { var layers = thermalLayers(map); return layers[layers.length - 1] || null; }
 
-        // A palette's colours, asked for once; the legend and the panel's scale drawn again when they come
+        // A palette's colours, asked for once (again after each of PALETTE_RETRY_MS while they can't be had: nothing is
+        // drawn without them); the legend and the panel's scale drawn again when they come
         function paletteColors(t, name) {
             if (colors[name] === undefined) {
                 colors[name] = null;
-                fetchFn(paletteUrl(t, name), {credentials: "same-origin"}).then(readJson).then(function (r) {
-                    colors[name] = r.ok && r.data.color_map ? r.data.color_map : false;
-                    renderLegend();
-                    showScale();
-                    recolourAll();
-                }, function () { colors[name] = false; });
+                askPalette(t, name, 0);
             }
             return colors[name] || null;
+        }
+        function askPalette(t, name, tries) {
+            fetchFn(paletteUrl(t, name), {credentials: "same-origin"}).then(readJson).then(function (r) {
+                return r.ok && r.data.color_map || null;
+            }, function () { return null; }).then(function (found) {
+                if (!found && tries < PALETTE_RETRY_MS.length) {
+                    return (deps.setTimeout || root.setTimeout)(function () { askPalette(t, name, tries + 1); }, PALETTE_RETRY_MS[tries]);
+                }
+                colors[name] = found || false;
+                renderLegend();
+                showScale();
+                recolourAll();
+                if (!found) render();
+            });
+        }
+        // The palettes of the layers shown whose colours couldn't be had
+        function failedPalettes() {
+            return thermalLayers(map).map(layerPalette).filter(function (n, i, all) { return n && colors[n] === false && all.indexOf(n) === i; });
+        }
+        function retryPalettes() {
+            Object.keys(colors).forEach(function (n) { if (colors[n] === false) delete colors[n]; });
+            thermalLayers(map).forEach(function (t) { var name = layerPalette(t); if (name) paletteColors(t, name); });
+            render();
         }
 
         // How a thermal layer is drawn, {range (°C), adjust}
@@ -1846,7 +1881,9 @@
         function deleteSaved(item) {
             var ask = deps.confirm || function (text) { return !root.confirm || root.confirm(text); };
             if (!ask("Delete the saved measurement \u201c" + item.m.name + "\u201d for everyone?")) return;
-            return request(item.source.url + "/" + item.m.id, "DELETE").then(function (r) {
+            return request(item.source.url + "/" + item.m.id, "DELETE").then(null, function () { return {ok: false, data: {}}; }).then(function (r) {
+                state.savedNotice = r.ok ? "" : "Could not delete \u201c" + item.m.name + "\u201d: " +
+                    ((r.data && (r.data.error || r.data.detail)) || "check the connection, then try again");
                 if (r.ok) {
                     item.source.measurements = item.source.measurements.filter(function (m) { return m !== item.m; });
                     if (state.savedShown === item.key) state.savedShown = null;
@@ -1854,7 +1891,7 @@
                 }
                 drawSaved();
                 render();
-            }, function () {});
+            });
         }
 
         // The statistics of a region, from the thermal orthophoto at its centre; with the isotherm shown, its share in it
@@ -1884,8 +1921,9 @@
                 } else assign(r, {statistics: data.statistics || null, reason: data.reason || null, pixel_size: data.pixel_size,
                                 resampled: !!data.resampled, length: data.length, profile: data.profile || null, isotherm: iso, correction: fixKey(fix)});
                 if (state.regions.indexOf(r) === -1) return;
-                // The correction changed while it was measured
-                if (!data.error && r.correction !== fixKey(fixFor(t))) return measure(r);
+                // The correction changed while it was measured, or the isotherm of the region shown
+                if (!data.error && (r.correction !== fixKey(fixFor(t)) || (r.statistics && r.id === state.shown &&
+                    validIsotherm(state.isotherm) && r.isotherm !== limitsKey(state.isotherm)))) return measure(r);
                 regionsChanged();
             });
         }
@@ -2051,7 +2089,9 @@
             if (src.photos) return showPhotos(t, latlng);
             if (photosAt) photos.close();
             var n = ++pickSeq;
-            fetchFn(Frames.framesUrl(src.base, src.tab, latlng), {credentials: "same-origin"}).then(readJson).then(function (r) {
+            fetchFn(Frames.framesUrl(src.base, src.tab, latlng), {credentials: "same-origin"}).then(readJson).then(null, function () {
+                return {ok: false, data: {}};
+            }).then(function (r) {
                 if (n !== pickSeq || !state.open) return;
                 var frames = r.ok ? r.data.frames || [] : [];
                 if (src.orthophoto) frames = Frames.orthophotoFrames(frames);
@@ -2059,7 +2099,7 @@
                 state.pick = {t: t, latlng: latlng, frames: frames, models: !r.ok || r.data.models, at: at < 0 ? 0 : at,
                               orthophoto: src.orthophoto, error: r.ok ? "" : (r.data && (r.data.error || r.data.detail)) || "Could not find the frames here."};
                 drawPick();
-            }, function () {});
+            });
             return true;
         }
 
@@ -2592,6 +2632,8 @@
             else if (what === "toggle-measurements") { state.measurementsVisible = !state.measurementsVisible; drawPins(); drawRegions(); render(); }
             else if (what === "clear-measurements") { state.pins = []; state.regions = []; state.shown = null; savePins(storage, key, state.pins); drawPins(); regionsChanged(); }
             else if (what === "csv-measurements") download("thermal-measurements.csv", measurementsCsv(measurementsOf(state), userUnit(), pinTemp));
+            else if (what === "saved-retry") retrySources();
+            else if (what === "palette-retry") retryPalettes();
             else if (what === "toggle-saved") { state.savedVisible = !state.savedVisible; drawSaved(); render(); }
             else if (what === "csv-saved") download("thermal-saved-measurements.csv", savedCsv(savedItems(state), userUnit()));
             else if (what === "geojson-saved") download("thermal-saved-measurements.geojson", savedGeoJson(savedItems(state), userUnit()), "application/geo+json");

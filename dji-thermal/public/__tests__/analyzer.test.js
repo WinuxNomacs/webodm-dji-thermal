@@ -2237,7 +2237,7 @@ describe("a dataset's conversions", () => {
         expect([...list.querySelectorAll(".ta-results tbody tr[data-path]")].map(tr => tr.getAttribute("data-path"))).toEqual(["c_T.JPG"]);
         expect(pane().hidden).toBe(true);
         expect(list.querySelector(".ta-conversion-figures").textContent).toMatch(/^1 converted · 1 skipped · 2 removed · /);
-        expect(list.querySelector(".ta-mosaic-status").textContent).toContain("built with frames since removed");
+        expect(list.querySelector(".ta-mosaic-status").textContent).toContain("show frames that aren't in the workset");
         expect(list.querySelector('.ta-mosaic-status button[data-act="mosaics"]')).not.toBeNull();
         window.localStorage.removeItem("dji-thermal-analyzer:files-shown:5");
     });
@@ -3125,6 +3125,34 @@ describe("the mosaic viewer", () => {
         expect(picked.layers.length).toBe(0);
         // The point stays kept, and marked
         expect(kept.layers.length).toBe(1);
+    });
+
+    it("shows the frames of the point clicked last, whichever answer comes last, and none once closed", async () => {
+        const L = fakeLeaflet(), waiting = {};
+        const frame = file => ({index: 0, file, x: 63.5, y: 255.5, width: 640, height: 512, view_angle: 2.25, source: true, footprint: null});
+        const point = {valid: true, temperature: 30, frame: "a_T.JPG"}, at = lon => "?lon=" + lon + "&lat=45";
+        const real = server({[C9 + "/mosaics"]: VIEWER, [C9 + "/mosaics/as_converted/point" + at(1)]: point, [C9 + "/mosaics/as_converted/point" + at(2)]: point});
+        const fetchFn = jest.fn((url, opts) => url.includes("/frames?") ? new Promise(r => {
+            waiting[url.includes("lon=1&") ? "a_T.JPG" : "b_T.JPG"] = r;
+        }) : real(url, opts));
+        const answer = file => waiting[file]({ok: true, status: 200, json: () => Promise.resolve({frames: [frame(file)], models: true})});
+        await start(fetchFn, L);
+        await ticks();
+        const map = L.maps[0], pip = $("ta-viewer-pip");
+        map.fire("click", {latlng: {lng: 1, lat: 45}});
+        map.fire("click", {latlng: {lng: 2, lat: 45}});
+        answer("b_T.JPG");
+        await ticks();
+        expect(pip.textContent).toContain("b_T.JPG");
+        answer("a_T.JPG");
+        await ticks();
+        expect(pip.textContent).toContain("b_T.JPG");
+        expect(pip.textContent).not.toContain("a_T.JPG");
+        map.fire("click", {latlng: {lng: 1, lat: 45}});
+        click(pip.querySelector('[data-pip="close"]'));
+        answer("a_T.JPG");
+        await ticks();
+        expect(pip.hidden).toBe(true);
     });
 
     it("drags the frames window by its heading over the map, back in its corner once closed", async () => {

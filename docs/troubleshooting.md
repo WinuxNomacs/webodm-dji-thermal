@@ -139,10 +139,16 @@ its **⋯** menu first, or leave one of its frames out of the selection.
 Files can't be removed from a dataset while it is analyzed or one of its worksets converts or builds its mosaics.
 Wait for it, or cancel it, then remove them.
 
-**"The mosaics were built with frames since removed"**
+**"Shown as converted: the frame could not be measured with the parameters changed"** (the frame page)
 
-Frames have been removed from the workset since its mosaics were built, and the mosaics still include them.
-**Build again** builds them from the frames the workset keeps.
+The reason is under **Measure again**, such as a value outside the camera's range. The frame, its readings and downloads
+are as the workset converted it. Change the value, or **Clear** it.
+
+**"The mosaics show frames that aren't in the workset"**
+
+Frames have been removed from the workset since its mosaics were built, and the mosaics still include them. Or version
+1.5.0 or earlier built them again after photos were added to the dataset, and took those in too. **Build again** builds
+them from the workset's own frames.
 
 **Settings marked "≠ plan"**
 
@@ -171,6 +177,12 @@ On a project's map it also appears when a workset of one of the project's datase
 **"This task has no thermal orthophoto"**
 
 Likewise, the task's orthophoto isn't a temperature map.
+
+**"The colours of … could not be loaded, so the layer isn't drawn"**, **"Could not load the saved measurements of …"**
+(the 2D Thermal Inspector)
+
+The server didn't answer: a restart of WebODM, or a connection that dropped. **Try again** asks for them again; nothing
+is lost.
 
 **"Outside the task's crop"**, **"Outside the orthophoto"**, **"No data here"**
 
