@@ -7,11 +7,10 @@
   4.0.0 and the latest 4.x (4.1.1 on that day). No new features.
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
-  2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows, V4 wrong or
+  2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows (done), V4 wrong or
   missing readings, V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
-- **Left from the Windows heartbeat bug (GitHub issue 2)**: on native Windows, a workset of over 5 minutes that
-  finishes with its page open (with the release's other Windows checks). Once released: reply on issue 2 and close it
-  (the user: no reply before).
+- **GitHub issue 2** (the Windows heartbeat bug, fixed and checked): once released, reply on it and close it (the user: no
+  reply before).
 - **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
   2026-11-28, 4.1.1 of 2026-12-02; the plugin was checked in a browser up to 4.0.0
   (its Django tests pass on 4.1.1, on the :8003 dev stack, since "Drop WebODM 3.x"). Issue 2's log shows it loading and analyzing on
@@ -30,6 +29,12 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **V3: native Windows** (`native-windows`, `windows-sdk`; dji-thermal-cli 1.16.0) — 2026-12-13, built and checked on
+  native Windows 4.1.0. DJI's SDK works in its worker, and is replaced or removed whole or not at all; its process ends
+  after its use (the worker's with the last job, the web process's after 60 s or when the plugin is disabled), so the
+  plugin can be deleted; photos in subfolders; mosaics replaced whole or kept; WebODM's other work let in at each photo.
+  Details: "V3. Native Windows" below. Tests: `test_portable`, `test_sdk`, `test_analyzer`; Django 294 on 4.0.0 and
+  4.1.1 (`skipped=4`), Jest 445.
 - **V2: the 3D page on WebODM 4.1.x** (`model-3d-41`) — 2026-12-13, built. The streamed model is coloured by a material
   that looks each piece's grey up in the palette (`model3d.js` `streamMaterial`), over the temperatures grey 0 and 255
   stand for, fitted on the server from the GLB (`model3d.py` `grey_scale`: within 0.02 °C of ODX's own formula on the
@@ -3702,12 +3707,15 @@ each before fixing it, and see its test fail first.
   analyzed in 20 s; a harmonized workset with mosaics in 410 s while another dataset was analyzed (slowest page
   request 0.7 s); the SDK not removed under it; frames opened from the mosaic; an image removed; a workset of 433
   photos in 630 s with its page open, ready (issue 2).
-- Found there, fixed on `windows-sdk`, **to check there again**: (a) a job's file read in the instant it is replaced was
+- Found there, fixed on `windows-sdk` and checked there again the same day: (a) a job's file read in the instant it is replaced was
   taken for an empty one (about 6 % of reads in a tight loop), and a mosaic build lost its files: `portable.read`,
   and `mosaics.check_stale` discards only an ended build's. (b) The web process's SDK process was left running, so
   deleting the plugin failed halfway; an update, which moves the same folder, would too (read in WebODM's code): it
   now ends after 60 s without use and when the plugin is disabled (`sdk.close`, `sdk._close_when_idle`). A job
   measuring at that moment still holds the folder: `docs/installing.md` says to remove the SDK first.
+- The check again: mosaics built with one open, "kept as they were" and still there; built after, the new ones shown; the
+  SDK replaced and removed right after that job; its process gone 64 s after Check, and at once when the plugin was
+  disabled; the plugin then deleted, its folder gone.
 - How each can fail: the SDK's process crashes or hangs (the photo fails, after 120 s at most; the worker goes on); its
   folder is held by a running job (kept whole, said on the page); a mosaic is open (kept whole, said on the workset).
 - To check on the native Windows install: with DJI's SDK uploaded, a workset of over 5 minutes with photos in
@@ -3724,6 +3732,10 @@ each before fixing it, and see its test fail first.
 - V3-5 Building mosaics again while one is open can lose the old and the new (`mosaics.replace` deletes the old first).
 
 **V4. Wrong or missing readings**
+- V4-0 [E] Mosaics built again for a workset use every image the dataset has then, also those added after the workset was
+  converted (`mosaics.build` scans the dataset and leaves out only the removed ones): its mosaics then show photos the
+  workset has no temperatures of, and take longer (seen on Windows 2026-12-13: 433 photos for a workset of 216, 551 s
+  instead of 199). They should use the workset's converted files.
 - V4-1 [C][E] The frame page keeps the last frame's picture and temperatures under a frame that can't be measured, and
   its PNG takes the new frame's name (`frame.js` `measure`, `choose`, `loadSaved`).
 - V4-2 [C] One failed palette request blanks the thermal layer until the page is loaded again (`inspector.js`
