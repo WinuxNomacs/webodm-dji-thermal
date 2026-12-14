@@ -11,11 +11,6 @@
   missing readings (done), V5 the Analyzer's pages (done), V6 server load (done). "Drop WebODM 3.x" came between V1 and V2 (done).
 - **GitHub issue 2** (the Windows heartbeat bug, fixed and checked): once released, reply on it and close it (the user: no
   reply before).
-- **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
-  2026-11-28, 4.1.1 of 2026-12-02; the plugin was checked in a browser up to 4.0.0
-  (its Django tests pass on 4.1.1, on the :8003 dev stack, since "Drop WebODM 3.x"). Issue 2's log shows it loading and analyzing on
-  4.1.0. To look at, from the 4.0.0 to 4.1.1 diff: the plugins' script and stylesheet URLs now carry `?v=<version>`, and
-  the tiler and the 3D page changed. To be planned with the user first.
 - **No macOS testing before the release** (the user, 2026-11-08): "we'll forego any macOS testing needed prior to
   release." WebODM's macOS installer runs it in Docker, so the Linux runs cover it ("Done: Linux, Windows and
   macOS"); Apple Silicon was checked without a Mac.
@@ -29,6 +24,13 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **The plugin on WebODM 4.1.x** — 2026-12-14, checked in a browser on 4.1.1 (4.1.0 on native Windows, under V3); no bug
+  found, no code changed. With 40 of the M4T flight's photos: a DJI Thermal Task harmonized and processed; an Analyzer
+  dataset analyzed, converted, its mosaics, the frame page, and a task created from the workset and processed; on the
+  map, every Thermal Inspector tool, a measurement saved and deleted, the photos window, mosaics laid and swiped; the
+  shared map and 3D page without a login. The orthophotos were within 0.3 °C of the closest photo where read. WebODM now
+  adds `?v=<the plugin's version>` to `main.js`, after the plugin's own `?v=<hash of its files>`: harmless, and WebODM
+  answers the plugin's files with no-store, so an update is always fetched.
 - **V6: server load** (`server-load`) — 2026-12-14, built. V6-1 "Photos that saw this spot" reads one pixel of each
   photo, and keeps none in memory (`frames3d.photo_value`). V6-2 the worker is asked once about all the jobs a page
   shows (`conversions.ask_worker`, `datasets.ask_worker`), 0.8 s however many. V6-3 a job's state the disk has no room
