@@ -316,6 +316,16 @@ class TestFrames3D(TestModel3D):
         self.assertIsNone(found['workset'])
         self.assertIsNone(nadir['frame'])
 
+    def test_finding_the_photos_reads_one_pixel_of_each_not_the_whole_photo(self):
+        with mock.patch.object(frames3d, 'photo_values') as whole:
+            found = self.frames(400001.0, 4659999.0, 0.0).data['frames']
+        self.assertFalse(whole.called)
+        self.assertAlmostEqual(next(f for f in found if f['file'] == 'a_nadir.tiff')['temperature'], photo(20, 15), places=4)
+        # The pixel read is the whole photo's; a photo of another size than its camera's has no temperature there
+        path = self.task.task_path('a_nadir.tiff')
+        self.assertEqual(frames3d.photo_value(path, 39, 29, (40, 30)), float(frames3d.photo_values(path)[29, 39]))
+        self.assertTrue(np.isnan(frames3d.photo_value(path, 0, 0, (30, 40))))
+
     def test_a_point_east_of_the_camera_is_right_of_centre_and_south_below_it(self):
         nadir = next(f for f in self.frames(400006.0, 4659998.0, 0.0).data['frames'] if f['file'] == 'a_nadir.tiff')
         # 5 m east and 1 m south at 50 m: 0.1 and 0.02 of the focal length, times the photo's larger side (40)

@@ -147,35 +147,51 @@ def photo_path(task, file):
     return path if os.path.isfile(path) else None
 
 
-@functools.lru_cache(maxsize=48)
-def _photo(path, mtime_ns):
+def _read_photo(path, read):
+    """What read(src) takes from a photo open with rasterio; None when it isn't a one-band float TIFF (not a temperature
+    photo), is gone, or can't be read"""
     import warnings
 
     import numpy as np
     import rasterio
-    from rasterio.errors import NotGeoreferencedWarning
+    from rasterio.errors import NotGeoreferencedWarning, RasterioError
 
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', NotGeoreferencedWarning)
-        with rasterio.open(path) as src:
-            if src.count != 1 or not np.issubdtype(np.dtype(src.dtypes[0]), np.floating):
-                return None
-            values = src.read(1).astype(np.float32)
-            if src.nodata is not None:
-                values[values == src.nodata] = np.nan
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', NotGeoreferencedWarning)
+            with rasterio.open(path) as src:
+                if src.count != 1 or not np.issubdtype(np.dtype(src.dtypes[0]), np.floating):
+                    return None
+                return read(src)
+    except (OSError, RasterioError):
+        return None
+
+
+def _temperatures(src, window=None):
+    """A photo's temperatures (°C, float32), or those of a window of it, NaN where it has none"""
+    import numpy as np
+    values = src.read(1, window=window).astype(np.float32)
+    if src.nodata is not None:
+        values[values == src.nodata] = np.nan
     values[~np.isfinite(values)] = np.nan
-    values.flags.writeable = False
     return values
 
 
 def photo_values(path):
-    """A photo's temperatures (°C, float32, read only), NaN where it has none; None when it isn't a one-band float
-    TIFF (not a temperature photo)"""
-    from rasterio.errors import RasterioError
-    try:
-        return _photo(path, os.stat(path).st_mtime_ns)
-    except (OSError, RasterioError):       # gone, or a file rasterio can't read: not a photo of temperatures
-        return None
+    """A photo's temperatures (°C, float32), NaN where it has none; None when it isn't a temperature photo"""
+    return _read_photo(path, _temperatures)
+
+
+def photo_value(path, col, row, size):
+    """The temperature (°C) of one pixel of a photo, read alone: many photos saw a point, and each is megabytes. NaN
+    where it has none, or when the photo isn't size (width, height); None when it isn't a temperature photo"""
+    from rasterio.windows import Window
+
+    def read(src):
+        if (src.width, src.height) != size:
+            return math.nan
+        return float(_temperatures(src, Window(col, row, 1, 1))[0, 0])
+    return _read_photo(path, read)
 
 
 def frames_at(task, point, normal=None):
@@ -187,7 +203,6 @@ def frames_at(task, point, normal=None):
     first, then nearest. A photo that isn't of temperatures is left out.
     :raises NoCameras: as shots
     """
-    import numpy as np
     out = []
     for i, shot in enumerate(shots(task)):
         at = project(shot, point)
@@ -199,13 +214,10 @@ def frames_at(task, point, normal=None):
         if not (0 <= col < w and 0 <= row < h):
             continue
         path = photo_path(task, shot['file'])
-        values = photo_values(path) if path else None
-        if path and values is None:
+        value = photo_value(path, col, row, (w, h)) if path else None
+        if path and value is None:
             continue            # not a temperature photo (another camera's)
-        temperature = None
-        if values is not None and values.shape == (h, w):
-            v = float(values[row, col])
-            temperature = v if np.isfinite(v) else None
+        temperature = value if value is not None and math.isfinite(value) else None
         c = shot['centre']
         out.append({'index': i, 'file': shot['file'], 'x': at[0], 'y': at[1], 'width': w, 'height': h, 'camera': list(c),
                     'view_angle': view_angle(shot, point, normal),
