@@ -439,7 +439,7 @@ describe("the frame page", () => {
         await settle();
         expect($("ta-frame-change-error").textContent).toBe("Emissivity: out of this camera's range");
         expect($("ta-frame-status").textContent).toContain("as converted");
-        expect([panes().hidden, $("ta-frame-pane-1").hidden]).toEqual([false, true]);
+        expect([panes().hidden, $("ta-frame-pane-1").hidden, $("ta-frame-new-workset")]).toEqual([false, true, null]);
         expect(document.querySelector("#ta-frame-params input[name=emissivity]").value).toBe("0.2");
         // What is drawn then is measured as the frame is shown
         document.querySelector("[data-tool=pin]").click();

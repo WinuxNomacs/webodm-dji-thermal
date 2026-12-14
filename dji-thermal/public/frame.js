@@ -170,8 +170,9 @@
             "<tbody>" + rows + "</tbody></table>" + source +
             '<div class="text-danger" id="ta-frame-change-error">' + esc((error && error.error) || "") + "</div>" +
             '<div class="ta-frame-download"><button type="button" class="btn btn-primary btn-sm" id="ta-frame-apply"><i class="fa fa-refresh"></i> Measure again</button>' +
-            (any ? '<button type="button" class="btn btn-default btn-sm" id="ta-frame-clear">Clear</button>' +
-                '<a class="btn btn-default btn-sm" id="ta-frame-new-workset" href="' + esc(newUrl) + '" title="The Worksets tab, its form filled in with this workset\'s settings and these parameters">' +
+            (any ? '<button type="button" class="btn btn-default btn-sm" id="ta-frame-clear">Clear</button>' : "") +
+            // Not of parameters the frame was just refused
+            (any && !error ? '<a class="btn btn-default btn-sm" id="ta-frame-new-workset" href="' + esc(newUrl) + '" title="The Worksets tab, its form filled in with this workset\'s settings and these parameters">' +
                 '<i class="fa fa-play"></i> New workset with these</a>' : "") + "</div>" +
             '<p class="ta-message">dji-thermal-cli measures the frame again with the parameters changed: exact, as a workset converted with them would.</p>';
     }
