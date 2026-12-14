@@ -20,6 +20,14 @@ describe("DJI Thermal Task's server calls", () => {
         expect(filesTimeout([])).toBe(30000);
     });
 
+    test("every other request is given up on too, so none can hold the upload for good", () => {
+        $.ajax.mockReset();
+        $.ajax.mockReturnValue(answer({data: {}}));
+        ["display", "createTask", "commit", "getTask", "removeTask", "taskDataset", "analyzeDataset", "startWorkset", "worksetProgress",
+         "startWorksetTask", "removeDataset"].forEach(name => serverApi[name](7, "t1", {}, {}));
+        expect($.ajax.mock.calls.map(c => c[0].timeout)).toEqual(Array(11).fill(60000));
+    });
+
     test("a request given up on says the server did not answer, with no status, so it is sent again", async () => {
         $.ajax.mockReturnValue(answer({xhr: {status: 0}, textStatus: "timeout"}));
         const e = await serverApi.uploadToDataset("d1", [new File(["x"], "a.JPG")]).catch(err => err);

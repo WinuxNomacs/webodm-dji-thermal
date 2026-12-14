@@ -13,6 +13,9 @@ export function filesTimeout(files){
     return TIMEOUT_BASE_MS + Math.round(files.reduce((s, f) => s + (f.size || 0), 0) / TIMEOUT_BYTES_PER_MS);
 }
 
+// How long any other request may take: none may hold the upload for good (nor its Cancel, which waits for the one sent)
+const TIMEOUT_MS = 60000;
+
 function errorOf(xhr, textStatus){
     const json = xhr && xhr.responseJSON;
     let message = "";
@@ -30,7 +33,7 @@ function errorOf(xhr, textStatus){
 
 function request(options){
     return new Promise((resolve, reject) => {
-        $.ajax(options).done(resolve).fail((xhr, textStatus) => reject(errorOf(xhr, textStatus)));
+        $.ajax(Object.assign({timeout: TIMEOUT_MS}, options)).done(resolve).fail((xhr, textStatus) => reject(errorOf(xhr, textStatus)));
     });
 }
 

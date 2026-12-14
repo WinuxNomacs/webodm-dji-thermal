@@ -52,6 +52,7 @@ export default class ThermalTaskPanel extends React.Component {
             maxPitch: String(MAX_PITCH),
             palette: "",
             error: "",
+            waiting: false,     // describing: the server didn't answer, asked again
             progress: null
         };
     }
@@ -75,6 +76,12 @@ export default class ThermalTaskPanel extends React.Component {
         if (!this.unmounted) this.setState(state);
     }
 
+    // The wait before a camera is asked about again: said in the panel, and the last one once it is closed
+    pauseDescribing = ms => new Promise((resolve, reject) => {
+        this.update({waiting: true});
+        setTimeout(() => this.unmounted ? reject(new Error("Closed")) : resolve(), ms);
+    });
+
     // One photo of each camera model is described by the server: its recorded values and ranges
     describeCameras(){
         const photos = this.props.files.photos;
@@ -91,7 +98,7 @@ export default class ThermalTaskPanel extends React.Component {
             });
             const models = Object.keys(byModel);
             // A request that fails says nothing about the photo: no camera is left out for it
-            return Promise.all(models.map(m => retried(() => this.props.api.describe(byModel[m][0]))))
+            return Promise.all(models.map(m => retried(() => this.props.api.describe(byModel[m][0]), this.pauseDescribing)))
                 .then(descriptions => {
                     let kept = [], unsupported = [];
                     const described = [];
@@ -372,10 +379,11 @@ export default class ThermalTaskPanel extends React.Component {
                 {phase === "describing" ?
                     <div className="new-task-panel theme-background-highlight">
                         <i className="fa fa-circle-notch fa-spin fa-fw"></i> {_("Reading the thermal photos…")}
+                        {this.state.waiting ? <p className="text-warning">{_("The server doesn't answer: trying again…")}</p> : ""}
                     </div>
                 : ""}
 
-                {phase !== "describing" && !combined ?
+                {!combined ?
                     <button type="button" className="btn btn-default btn-sm" onClick={this.props.onCancel}>{_("Close")}</button>
                 : ""}
 

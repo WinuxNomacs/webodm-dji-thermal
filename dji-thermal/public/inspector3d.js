@@ -313,7 +313,7 @@
                      isotherm: Inspector.loadIsotherm(storage, ikey), isothermNotice: "", rangeError: "",
                      measurements: loadMeasurements(storage, key), measurementsVisible: true, shown: null,
                      saved: [], savedVisible: true, camera: null, coarse: null, room: "", paletteError: ""};
-        var look = {colors: null, range: null, adjust: Scale.defaultAdjust()};
+        var look = {colors: null, palette: null, range: null, adjust: Scale.defaultAdjust()};
         var description = null, index = null, building = null, unloaded = false, savedRaw = [];
         var area, panel, legend, cursor, markers, svg, panelMove, frames, framesMove, hoverTimer = null, hoverAt = null, detached = false;
         var press = null;
@@ -371,11 +371,14 @@
                 if (!r.ok) throw new Error("No palette");
                 if (state.palette !== name) return;
                 look.colors = r.data.color_map;
+                look.palette = name;
                 restyle();
                 render();
             }).then(null, function () {
                 if (state.palette !== name) return;
+                if (look.palette) state.palette = look.palette;     // the one still drawn, for the menu and the legend
                 state.paletteError = "This palette couldn't be loaded. Choose another one, or reload the page.";
+                renderLegend();
                 render();
             });
         }

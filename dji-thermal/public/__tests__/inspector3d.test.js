@@ -178,6 +178,17 @@ describe("opening when something fails", () => {
         expect(p.area.querySelector(".dt-inspector3d-legend").hidden).toBe(true);
     });
 
+    test("a palette that can't be loaded leaves the one shown, in the menu and the legend", async () => {
+        const opts = {}, p = await page(opts);
+        p.inspector.toggle();
+        opts.paletteFails = true;
+        p.change("palette", "whitehot");
+        await flush();
+        expect(p.panel().textContent).toMatch(/This palette couldn't be loaded/);
+        expect(p.act("palette").value).toBe("ironred");
+        expect(p.area.querySelector(".dt-inspector3d-legend").textContent).toContain("ironred");
+    });
+
     test("a model that can't be loaded is said so where it's read, and tried again when the panel is opened", async () => {
         const meshes = jest.fn(() => Promise.resolve([]));
         const p = await page({meshes});

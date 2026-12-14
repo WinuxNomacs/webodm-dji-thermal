@@ -721,6 +721,7 @@
                 // Polling redraws the rest: the Files tab only when it would change, not to lose the filter's focus
                 var key = [d.analyzed_at, a.files.length, view.frames].join("|");
                 if (key !== filesKey) renderFiles();
+                else renderDetail();        // its Remove waits for the jobs
                 filesKey = key;
                 core.draw($("ta-tab-problems"), problemsHtml(a, d.can_change));
                 // Redrawn only when it changes, not to lose the preset panel's fields
@@ -768,7 +769,7 @@
             var paths = view.selected.length ? view.selected : view.hover && hovered ? [hovered] : [];
             var html = detailHtml(dataset.analysis, paths, view.selected.length > 0, detailUrls());
             pane.hidden = !html;
-            if (pane.innerHTML !== html) pane.innerHTML = html;
+            core.draw(pane, html);
         }
 
         // The selection changed: the rows marked (the table kept as it is, scrolled where it was) and the pane
@@ -892,10 +893,15 @@
                 });
         }
 
+        var once = core.oneAtATime();
+        // A promise of true once done, false when refused
         function action(u, failure) {
-            return send(u, "POST", {}).then(function (r) {
-                if (!r.ok) return say(esc(core.errorText(r.data, failure)));
-                render(r.data);
+            return once(u, function () {
+                return send(u, "POST", {}).then(function (r) {
+                    if (r.ok) render(r.data);
+                    else say(esc(core.errorText(r.data, failure)));
+                    return r.ok;
+                });
             });
         }
 
@@ -1135,7 +1141,14 @@
             else show();
         }
 
-        $("ta-analyze").addEventListener("click", function () { action(url + "/analyze", "Could not start the analysis."); });
+        $("ta-analyze").addEventListener("click", function () {
+            action(url + "/analyze", "Could not start the analysis.").then(function (started) {
+                if (!started) return;
+                // Analyzed without the images that could not be sent
+                unsent = [];
+                $("ta-add-failed").hidden = true;
+            });
+        });
         $("ta-cancel").addEventListener("click", function () { action(url + "/cancel", "Could not cancel the analysis."); });
 
         $("ta-rename").addEventListener("click", function () {
