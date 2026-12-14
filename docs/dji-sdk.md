@@ -22,6 +22,9 @@ the page, and for anyone viewing a public map: see [Palettes and units](palettes
 - **Update** replaces it with a newer zip, **Check** measures the samples again, and **Remove** goes back to the
   built-in port.
 
+On WebODM's native Windows install, an SDK that a job is measuring with can't be replaced or removed: the page says so,
+and keeps it as it was. Try again when the job is done.
+
 DJI's license terms apply to the SDK. The plugin doesn't include it.
 
 DJI builds the SDK for x64 and x86 processors only. On an ARM server, such as WebODM in Docker on an Apple Silicon

@@ -598,7 +598,8 @@ superusers only), shows which of the two is in use and changes it:
   plugin does not include it. DJI builds the SDK for x64 and x86 processors only: on an ARM server, such as WebODM
   in Docker on an Apple Silicon Mac, the page says so and the built-in port is used.
 - **Update** replaces it with a newer zip, **Check** measures the samples again, **Remove** goes back to the
-  built-in port.
+  built-in port. On native Windows, an SDK a job is measuring with stays as it is until the job is done, and the page
+  says so.
 - **At deployment**, `DJI_THERMAL_SDK_DIR` on WebODM's webapp container can name a folder for the SDK (an
   unpacked SDK, or an empty folder the page's upload then fills; WebODM must be able to write to it for Update). It
   wins over an upload. If it names a folder without the SDK, photos fail with that reason rather than being
