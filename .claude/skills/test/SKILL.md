@@ -11,10 +11,10 @@ From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `de
 2. **ESLint** (`dji-thermal/public`: `main.js` and the Analyzer's pages in ES5, `thermal/` in JSX): `npm run lint -- dji-thermal`
 3. **Jest**: `npm test` (add a path or `-t "<name>"` to run fewer).
 4. **Django**: `docker exec -w /webodm dt-webapp python manage.py test --noinput coreplugins.dji-thermal.tests.test_converter coreplugins.dji-thermal.tests.test_api coreplugins.dji-thermal.tests.test_sdk coreplugins.dji-thermal.tests.test_analyzer coreplugins.dji-thermal.tests.test_inspector coreplugins.dji-thermal.tests.test_frames coreplugins.dji-thermal.tests.test_model3d coreplugins.dji-thermal.tests.test_portable`.
-   The tests that need real R-JPEGs or DJI's SDK read `DT_SAMPLES_DIR`, `DT_FLIGHT_DIR` and `DT_SDK_ZIP` set in `.env` (see the
-   README), mounted by `dev/webodm.sh up`; they are skipped, naming the variable, when those are not set. Check
-   before a merge (on a machine with the images) that the run's summary has only `skipped=3`: `test_portable`'s
-   Windows-only tests, and those needing eventlet (WebODM's native Windows install has it).
+   The tests that need real R-JPEGs or DJI's SDK read `DT_SAMPLES_DIR`, `DT_FLIGHT_DIR` and `DT_SDK_ZIP` set in `.env` (see
+   `docs/developing.md`), mounted by `dev/webodm.sh up`; they are skipped, naming the variable, when those are not set. Check
+   before a merge (on a machine with the images) that the run's summary has only `skipped=4`: `test_portable`'s
+   Windows-only test, and the three needing eventlet (WebODM's native Windows install has it).
    Before a merge, also WebODM's plugin tests (`app.tests.test_plugins`), and the same run on WebODM 4.1.1, in
    `dt41-webapp` (`DT_WEBODM=4.1.1 dev/webodm.sh up`). On a fresh WebODM checkout, the first run fails WebODM's own
    `test_plugin_loading` ("No module named 'app.media_test.plugins'"), since `app/media_test` isn't there yet: run
