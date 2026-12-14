@@ -85,9 +85,11 @@ def _library():
 def _close(folder):
     """Ends the process this one runs the SDK in folder in, if any; the next photo measured starts another"""
     try:
-        _library().close_sdk(folder)
+        close_sdk = getattr(_library(), 'close_sdk', None)
     except SdkError:        # dji-thermal-cli doesn't load: it runs nothing
-        pass
+        return
+    if close_sdk is not None:       # a dji-thermal-cli pip couldn't update (no internet access) has none
+        close_sdk(folder)
 
 
 def close():

@@ -270,6 +270,22 @@ def holding(task, cid):
     return ids
 
 
+def is_text(name):
+    """WebODM's text files among a task's images: a GCP file, geo.txt, image_groups.txt"""
+    return name.lower().endswith('.txt')
+
+
+def keep_texts(task, folder):
+    """The text files sent to the task, copied into folder (its next images, a workset's TIFFs). They name the task's
+    images: a photo converted as it is (DJI_0001_T.tif) becomes its TIFF in the workset (DJI_0001_T_temp_c.tiff)"""
+    names = {os.fsencode(n[:-len(TIFF_SUFFIX)] + '.tif'): os.fsencode(n) for n in os.listdir(folder) if n.endswith(TIFF_SUFFIX)}
+    for name in filter(is_text, task.scan_images()):
+        with open(task.get_image_path(name), 'rb') as f:
+            text = re.sub(rb'\S+', lambda m: names.get(m.group(), m.group()), f.read())
+        with open(os.path.join(folder, name), 'wb') as f:
+            f.write(text)
+
+
 def parent_busy(task):
     """The dataset's task is queued, processing or has an action pending in WebODM: its images are in use. A partial
     task (DJI Thermal Task's, its images still to come) is not, though WebODM's upload gave it the node chosen"""
@@ -283,7 +299,8 @@ def parent(task):
     record = datasets.read_json(datasets.data_path(task, PARENT_FILE))
     from . import conversions as conversions_
     cid = record.get('conversion') or ''
-    return {'id': str(task.id), 'project': task.project_id, 'name': task.name, 'images_count': len(task.scan_images()),
+    return {'id': str(task.id), 'project': task.project_id, 'name': task.name,
+            'images_count': len([n for n in task.scan_images() if not is_text(n)]),
             'status': task.status, 'processing_node': task.processing_node_id, 'last_error': task.last_error or '',
             'processed': bool(task.available_assets), 'busy': parent_busy(task),
             'conversion': cid if cid in conversions_.ids(task) else '',
@@ -335,7 +352,7 @@ def remove_old_run(node, uuid):
 def use_for_parent(task, cid, user=None, with_plan=False):
     """
     The conversion's TIFFs in the dataset's own task, in place of the images sent there before and what it processed
-    from them, waiting for a processing node. Its options are kept; a task without any gets the plan's recommended ones,
+    from them, waiting for a processing node. Its text files (a GCP file) are kept (keep_texts). Its options are kept; a task without any gets the plan's recommended ones,
     and so does one with_plan (DJI Thermal Task's, left as its panel started them), over its own. A task still partial
     (a DJI Thermal Task whose own workset failed) no longer is: WebODM deletes those after CLEANUP_PARTIAL_TASKS hours.
     :return: the task
@@ -352,10 +369,11 @@ def use_for_parent(task, cid, user=None, with_plan=False):
             count = link_frames(task, cid, t, incoming)
             if count < MIN_FRAMES:
                 raise ValueError("The workset's TIFFs are no longer on the server")
+            keep_texts(t, incoming)
             old_run = clear_parent(t)
             for name in os.listdir(incoming):
                 os.replace(os.path.join(incoming, name), t.get_image_path(name))
-        t.images_count = count
+        t.images_count = len(t.scan_images())
         t.partial = False
         if not t.options or with_plan:
             recommended = [{'name': o['name'], 'value': o['value']} for o in plan_options(task) if o['recommended']]
@@ -407,25 +425,14 @@ def commit_parent(task, cid, then):
         t = Task.objects.select_for_update().get(pk=task.pk)
         if not t.partial:
             return t
-        # The GCP file and WebODM's text files sent with the photos, kept through use_for_parent's clearing of the folder
-        texts = {}
-        for name in task.scan_images():
-            if name.lower().endswith('.txt'):
-                with open(task.get_image_path(name), 'rb') as f:
-                    texts[name] = f.read()
         try:
             t = use_for_parent(task, cid, with_plan=bool(then.get('plan_options')))
         except Exception as e:  # noqa: BLE001 - shown on the task
             Task.objects.filter(pk=task.pk).update(last_error=str(e) or type(e).__name__)
             return None
-        finally:
-            for name, content in texts.items():
-                with open(task.get_image_path(name), 'wb') as f:
-                    f.write(content)
         t.processing_node_id = then.get('processing_node')
         t.auto_processing_node = bool(then.get('auto_processing_node'))
         t.partial = False
-        t.images_count = len(t.scan_images())
         t.update_size()
         t.save()
     worker_tasks.process_task.delay(t.id)

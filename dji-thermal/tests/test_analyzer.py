@@ -388,6 +388,27 @@ class TestAnalysis(AnalyzerTestCase):
         self.assertEqual(d["status"], "failed")
         self.assertIn("never started", d["error"])
 
+    def test_a_job_the_server_stopped_before_starting_is_marked_failed_after_minutes(self):
+        # Its state is written, its start isn't (a disk full, the web process stopped): no Celery id to ask about
+        task = self.create()
+        path = datasets.data_path(task, datasets.JOB_FILE)
+
+        def ago(seconds):
+            return (datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=seconds)).isoformat()
+
+        def status_():
+            return self.client.get("{}/{}".format(API, task.id)).data["status"]
+
+        for state in ({"started_at": ago(60)}, {"started_at": ago(900), "heartbeat_at": ago(2)}, {}):
+            datasets.write_json(path, dict(state, status="analyzing", run_id="run"))
+            self.assertEqual(status_(), "analyzing")
+        long = datasets.STALE_SECONDS + 5
+        os.utime(path, (time.time() - long,) * 2)
+        self.assertEqual(status_(), "failed")
+        for state in ({"started_at": ago(long)}, {"started_at": ago(900), "heartbeat_at": ago(long)}):
+            datasets.write_json(path, dict(state, status="analyzing", run_id="run"))
+            self.assertEqual(status_(), "failed")
+
     def test_a_job_is_found_in_the_brokers_queue_by_its_id(self):
         from worker.celery import app
         with mock.patch.object(type(app), "pool", new_callable=mock.PropertyMock) as pool:
@@ -1155,8 +1176,8 @@ class TestMosaics(AnalyzerTestCase):
             mosaics.start(task, cid)
         datasets.update_job(task, rel=mosaics.rel(cid, mosaics.JOB_FILE), run_id="run")
 
-        def build(task, cid, write_progress):
-            os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR, "harmonized"))
+        def build(task, cid, out, write_progress):
+            os.makedirs(os.path.join(out, mosaics.MOSAICS_DIR, "harmonized"))
             raise RuntimeError("No frame could be placed")
 
         with mock.patch.object(mosaics, "build", build):
@@ -1165,7 +1186,7 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual((d["mosaic_status"], d["mosaic_error"]), ("failed", "No frame could be placed"))
         self.assertEqual((d["mosaic_files"], d["tabs"]), ([], []))
         self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.MOSAICS_DIR)))
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
         self.assertEqual(self.client.get(self.url(task, cid, "/harmonized/tiles/20/1/1.png")).status_code,
                          status.HTTP_404_NOT_FOUND)
 
@@ -1177,14 +1198,14 @@ class TestMosaics(AnalyzerTestCase):
         res = self.client.post("{}/{}/conversions/{}/cancel".format(API, task.id, cid))
         self.assertEqual((res.data["status"], res.data["mosaic_status"]), ("ready", "canceled"))
 
-        def build(task, cid, write_progress):
-            os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR, "harmonized"))
+        def build(task, cid, out, write_progress):
+            os.makedirs(os.path.join(out, mosaics.MOSAICS_DIR, "harmonized"))
             write_progress(0.5, now=True)
 
         with mock.patch.object(mosaics, "build", build):
             self.assertEqual(mosaics.make(str(task.id), "run", cid), {"canceled": True})
         self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.MOSAICS_DIR)))
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
         self.assertEqual(mosaics.job(task, cid)["status"], "canceled")
 
     def test_mosaics_built_again_replace_those_built_before_only_once_built(self):
@@ -1195,8 +1216,7 @@ class TestMosaics(AnalyzerTestCase):
             measurements.add(task, p, {"name": "Hot spot"}, self.user)
 
         def staged(name, text):
-            def build(task, cid, write_progress):
-                out = mosaics.path(task, cid, mosaics.STAGING_DIR)
+            def build(task, cid, out, write_progress):
                 for d in (os.path.join(mosaics.MOSAICS_DIR, "harmonized"), mosaics.VIEWER_DIR):
                     os.makedirs(os.path.join(out, d), exist_ok=True)
                 for f in (os.path.join(mosaics.MOSAICS_DIR, "harmonized", "mosaic_temp_C.tif"),
@@ -1230,13 +1250,13 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(mosaics.job(task, cid)["status"], "failed")
         build = staged("a_T.jpg", "second")
 
-        def canceled(task, cid, write_progress):
+        def canceled(task, cid, out, write_progress):
             self.client.post("{}/{}/conversions/{}/cancel".format(API, task.id, cid))
-            return build(task, cid, write_progress)
+            return build(task, cid, out, write_progress)
 
         self.assertEqual(run(canceled), {"canceled": True})
         self.assertEqual(shown(), ("first", "first", "first"))
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
         # While a build runs, the viewer reads the mosaics built before; once built, the new ones, the measurements kept
         datasets.update_job(task, rel=mosaics.rel(cid, mosaics.JOB_FILE), status="building", run_id="run",
                             heartbeat_at=datasets.now())
@@ -1244,7 +1264,7 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(run(build), {"mosaics": ["harmonized"]})
         self.assertEqual(shown(), ("second", "second", "second"))
         self.assertEqual(mosaics.job(task, cid)["status"], "ready")
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
         self.assertEqual([[m["name"] for m in measurements.listed(p)] for p in saved], [["Hot spot"], ["Hot spot"]])
         # One of those built before can't be moved (on Windows, while it is downloaded): they all stay, and it's said
         os_replace, viewed = os.replace, mosaics.path(task, cid, mosaics.VIEWER_DIR, "harmonized.tif")
@@ -1259,17 +1279,60 @@ class TestMosaics(AnalyzerTestCase):
         self.assertEqual(shown(), ("second", "second", "second"))
         self.assertIn("build them again", mosaics.job(task, cid)["error"])
         self.assertEqual(mosaics.job(task, cid)["status"], "failed")
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
         # A job file that can't be read says nothing: a build may be writing there
         os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR))
         with mock.patch.object(portable, "read", side_effect=PermissionError(13, "Permission denied")):
             mosaics.check_stale(task, cid)
-        self.assertTrue(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
-        mosaics.discard(task, cid)
-        # What a build left when its worker stopped is removed once it is known to have stopped
-        os.makedirs(mosaics.path(task, cid, mosaics.STAGING_DIR, mosaics.MOSAICS_DIR))
+        self.assertEqual(len(mosaics.left(task, cid)), 1)
+        mosaics.discard(mosaics.left(task, cid)[0])
+        # What a build left when its worker stopped is removed once it is known to have stopped (1.5.0's folder too)
+        for folder in (mosaics.path(task, cid, mosaics.STAGING_DIR), mosaics.staging(task, cid, "run")):
+            os.makedirs(os.path.join(folder, mosaics.MOSAICS_DIR))
         mosaics.check_stale(task, cid)
-        self.assertFalse(os.path.exists(mosaics.path(task, cid, mosaics.STAGING_DIR)))
+        self.assertEqual(mosaics.left(task, cid), [])
+
+    def test_a_canceled_build_still_running_leaves_the_files_of_the_one_started_after_it(self):
+        task, cid = self.converted()
+        job_rel = mosaics.rel(cid, mosaics.JOB_FILE)
+
+        def begin(run_id):
+            with mock.patch.object(datasets, "start_job"):
+                mosaics.start(task, cid)
+            datasets.update_job(task, rel=job_rel, run_id=run_id, started_at=datasets.now())
+
+        def write(out, text):
+            for d in (os.path.join(mosaics.MOSAICS_DIR, "harmonized"), mosaics.VIEWER_DIR):
+                os.makedirs(os.path.join(out, d))
+            with open(os.path.join(out, mosaics.VIEWER_DIR, "harmonized.tif"), "w") as f:
+                f.write(text)
+
+        def second(task, cid, out, write_progress):
+            write(out, "second")
+            # The first one only now finds that it was canceled
+            with self.assertRaises(mosaics.Canceled):
+                first_progress[0](0.5, now=True)
+            first_ends[0]()
+            return {"kinds": {"harmonized": {"raster": "viewer/harmonized.tif"}}, "frames": [], "unit": "C", "built_at": "x"}
+
+        first_progress, first_ends = [], []
+
+        def first(task, cid, out, write_progress):
+            write(out, "first")
+            first_progress.append(write_progress)
+            first_ends.append(lambda: mosaics.discard(out))
+            mosaics.cancel(task, cid)
+            begin("two")
+            with mock.patch.object(mosaics, "build", second):
+                self.assertEqual(mosaics.make(str(task.id), "two", cid), {"mosaics": ["harmonized"]})
+            write_progress(0.6, now=True)
+
+        begin("one")
+        with mock.patch.object(mosaics, "build", first):
+            self.assertEqual(mosaics.make(str(task.id), "one", cid), {"canceled": True})
+        with open(mosaics.path(task, cid, mosaics.VIEWER_DIR, "harmonized.tif")) as f:
+            self.assertEqual(f.read(), "second")
+        self.assertEqual((mosaics.job(task, cid)["status"], mosaics.left(task, cid)), ("ready", []))
 
     def test_a_mosaic_job_that_is_gone_is_marked_failed(self):
         task, cid = self.converted()
@@ -1672,7 +1735,8 @@ class TestRemovingFrames(AnalyzerTestCase):
 
     def test_the_records_windows_wrote_with_its_own_separator_are_read_with_slashes(self):
         task, cid = self.converted()
-        datasets.write_json(datasets.data_path(task, datasets.ANALYSIS_FILE), {"files": [{"path": "a\\1_T.jpg"}]})
+        datasets.write_json(datasets.data_path(task, datasets.ANALYSIS_FILE), {
+            "files": [{"path": "a\\1_T.jpg"}], "findings": [{"code": "x", "files": ["a\\1_T.jpg"]}, {"code": "y"}]})
         datasets.write_json(conversions.path(task, cid, conversions.RESULTS_FILE), {
             "files": [{"path": "a\\1_T.jpg", "ok": True, "outputs": ["a\\1_T_temp_c.tiff"]}, {"path": "b_T.jpg", "ok": False}],
             "removed": [{"path": "a\\2_T.jpg"}]})
@@ -1681,6 +1745,7 @@ class TestRemovingFrames(AnalyzerTestCase):
         measurements.add(task, saved, {"name": "Roof", "frame": "a\\1_T.jpg"}, self.user)
         with mock.patch.object(portable, "SEP", "\\"):
             self.assertEqual(datasets.analysis(task)["files"], [{"path": "a/1_T.jpg"}])
+            self.assertEqual([f["files"] for f in datasets.analysis(task)["findings"]], [["a/1_T.jpg"], []])
             self.assertEqual(conversion_tasks.tiffs(task, cid), ["a/1_T_temp_c.tiff"])
             self.assertEqual(conversions.removed_paths(task, cid), {"a/2_T.jpg"})
             self.assertEqual(frames.figures(task, cid), {"a/1_T.jpg": {"min": 1}})
@@ -2089,6 +2154,24 @@ class TestConversionTasks(AnalyzerTestCase):
         task.refresh_from_db()
         self.assertEqual((task.partial, task.processing_node, task.images_count), (False, None, 3))
         self.assertNotIn(task, get_pending_tasks())
+
+    def test_the_datasets_task_keeps_its_gcp_file_naming_the_new_images_when_a_workset_replaces_them(self):
+        # A DJI Thermal Task converted as it is, its photos kept in its dataset, then given a workset's TIFFs
+        task, cid = self.converted()
+        for name in ("DJI_0002_T.tif", "DJI_0009_T.tif"):
+            with open(task.get_image_path(name), "wb") as f:
+                f.write(b"II*\0")
+        gcp = "EPSG:4326\r\n1 2 3 10 20 DJI_0002_T.tif caf\u00e9\n1 2 3 10 20 DJI_0009_T.tif\n1 2 3 4 5 {}\n"
+        with open(task.get_image_path("gcp_list.txt"), "wb") as f:
+            f.write(gcp.format("DJI_0002_T_temp_c.tiff").encode())
+        self.assertEqual(conversion_tasks.parent(task)["images_count"], 2)
+        res = self.client.post(self.parent_url(task, cid), format="json")
+        self.assertEqual((res.status_code, res.data["images_count"]), (status.HTTP_200_OK, 3), res.data)
+        task.refresh_from_db()
+        self.assertEqual(sorted(task.scan_images()), ["DJI_0002_T_temp_c.tiff", "a_DJI_0001_T_temp_c.tiff",
+                                                      "b_DJI_0001_T_temp_c.tiff", "gcp_list.txt"])
+        with open(task.get_image_path("gcp_list.txt"), "rb") as f:
+            self.assertEqual(f.read().decode(), gcp.format("DJI_0002_T_temp_c.tiff").replace("DJI_0002_T.tif", "DJI_0002_T_temp_c.tiff"))
 
     def test_a_task_keeps_its_images_and_results_when_the_worksets_cannot_be_put_there(self):
         task, cid = self.converted()

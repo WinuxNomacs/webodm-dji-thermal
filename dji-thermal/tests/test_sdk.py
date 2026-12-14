@@ -132,6 +132,12 @@ class TestWhichSdk(SdkTestCase):
             sdk.remove()
         self.assertEqual([there for _, there in closed], [True, True, True])
 
+    def test_the_sdk_is_still_removed_with_an_older_dji_thermal_cli_pip_could_not_update(self):
+        fake_sdk(self.uploaded)
+        with mock.patch.object(sdk, "_library", return_value=object()):     # 1.15.0 has no close_sdk
+            sdk.remove()
+        self.assertFalse(os.path.exists(self.uploaded))
+
     def test_the_workers_last_job_ends_the_sdks_process_on_windows_only(self):
         with mock.patch.object(sdk, "_close") as close:
             with sdk.used_by_job():
