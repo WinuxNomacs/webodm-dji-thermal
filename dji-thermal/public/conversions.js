@@ -455,7 +455,7 @@
         if (c.mosaic_status === "failed") return '<div class="text-danger">The mosaics failed: ' + esc(c.mosaic_error + (before && !/[.!?]$/.test(c.mosaic_error) ? "." : "") + before) + "</div>";
         if (c.mosaic_status === "canceled") return '<div class="text-muted">Building the mosaics was canceled.' + esc(before) + "</div>";
         if (c.mosaic_outdated && !(c.mosaic_status === "building")) {
-            return '<div class="text-warning ta-mosaic-status"><i class="fa fa-exclamation-triangle"></i> The mosaics were built with frames since removed.' +
+            return '<div class="text-warning ta-mosaic-status"><i class="fa fa-exclamation-triangle"></i> The mosaics show frames that aren\'t in the workset.' +
                 (canChange ? ' <button type="button" class="btn btn-default btn-xs" data-act="mosaics" title="Build the mosaics again, of the frames the workset keeps">' +
                     '<i class="fa fa-th"></i> Build again</button>' : "") + "</div>";
         }

@@ -2237,7 +2237,7 @@ describe("a dataset's conversions", () => {
         expect([...list.querySelectorAll(".ta-results tbody tr[data-path]")].map(tr => tr.getAttribute("data-path"))).toEqual(["c_T.JPG"]);
         expect(pane().hidden).toBe(true);
         expect(list.querySelector(".ta-conversion-figures").textContent).toMatch(/^1 converted · 1 skipped · 2 removed · /);
-        expect(list.querySelector(".ta-mosaic-status").textContent).toContain("built with frames since removed");
+        expect(list.querySelector(".ta-mosaic-status").textContent).toContain("show frames that aren't in the workset");
         expect(list.querySelector('.ta-mosaic-status button[data-act="mosaics"]')).not.toBeNull();
         window.localStorage.removeItem("dji-thermal-analyzer:files-shown:5");
     });

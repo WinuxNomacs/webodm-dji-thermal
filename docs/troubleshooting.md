@@ -139,10 +139,11 @@ its **⋯** menu first, or leave one of its frames out of the selection.
 Files can't be removed from a dataset while it is analyzed or one of its worksets converts or builds its mosaics.
 Wait for it, or cancel it, then remove them.
 
-**"The mosaics were built with frames since removed"**
+**"The mosaics show frames that aren't in the workset"**
 
-Frames have been removed from the workset since its mosaics were built, and the mosaics still include them.
-**Build again** builds them from the frames the workset keeps.
+Frames have been removed from the workset since its mosaics were built, and the mosaics still include them. Or version
+1.5.0 or earlier built them again after photos were added to the dataset, and took those in too. **Build again** builds
+them from the workset's own frames.
 
 **Settings marked "≠ plan"**
 

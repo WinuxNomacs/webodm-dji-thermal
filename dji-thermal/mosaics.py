@@ -272,15 +272,21 @@ def preview(task, cid, kind, size):
     return out.getvalue()
 
 
-def kept_frames(root, jpegs, removed, frames_dir):
-    """The dataset's JPEGs but those removed from the workset, linked (copied where the storage can't link) into
-    frames_dir at their paths in the dataset, so the mosaics name them as they would in the dataset itself"""
+def worksets_jpegs(task, cid, root, jpegs):
+    """The dataset's JPEGs the workset was made of: not those removed from it, nor those added to the dataset since it
+    was converted"""
+    from .analysis import relative
+    listed = {f.get('path') for f in conversions_module().results(task, cid).get('files') or []}
+    return [j for j in jpegs if relative(j, root) in listed]
+
+
+def linked_frames(root, jpegs, frames_dir):
+    """The dataset's JPEGs given, linked (copied where the storage can't link) into frames_dir at their paths in the
+    dataset, so the mosaics name them as they would in the dataset itself"""
     from .analysis import relative
     kept = []
     for jpeg in jpegs:
         rel = relative(jpeg, root)
-        if rel in removed:
-            continue
         dst = os.path.join(frames_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         try:
@@ -323,10 +329,13 @@ def build(task, cid, write_progress):
             alignment = dtc.Alignment.load(saved)
         except ValueError:
             pass
-    if removed:
-        # Only the frames the workset keeps (see conversions.remove_frames): removed once built, or by remove
+    own = worksets_jpegs(task, cid, root, jpegs)
+    if len(own) != len(jpegs):
+        # Only the workset's frames: the links are removed once built, or by remove
+        jpegs = linked_frames(root, own, os.path.join(out_dir, FRAMES_DIR))
         root = os.path.join(out_dir, FRAMES_DIR)
-        jpegs = kept_frames(datasets.images_path(task), jpegs, removed, root)
+        if not jpegs:
+            raise RuntimeError("The workset's images are no longer in the dataset")
     datasets.write_json(os.path.join(out_dir, VIEWER_DIR, PALETTES_FILE), dji_palettes(jpegs))
 
     state = {'stage': None}

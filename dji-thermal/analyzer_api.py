@@ -188,8 +188,9 @@ def conversion_summary(task, cid):
         'mosaic_error': mosaic_job.get('error') or '',
         'mosaic_files': mosaics.files(task, cid),
         'mosaics': mosaics.summary(task, cid, built),
-        # Built with frames removed from the workset since: to build again
-        'mosaic_outdated': bool(conversions.removed_paths(task, cid) & set(built.get('frames') or [])),
+        # Built with frames the workset doesn't have (removed since; or added to the dataset after it was converted, by
+        # version 1.5.0 and earlier): to build again
+        'mosaic_outdated': bool(set(built.get('frames') or []) - {f.get('path') for f in r.get('files') or []}),
         'tasks': [task_summary(t) for t in conversion_tasks.made(task, cid)],
         'file_count': count,
         'size': size,
