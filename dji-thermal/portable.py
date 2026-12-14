@@ -15,6 +15,8 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
+# Whether a program that runs from a folder keeps it from being replaced or removed
+RUNNING_HOLDS_FILES = os.name == 'nt'
 # How long replace() waits for another process to close the file it replaces (Windows)
 REPLACE_TRIES = 20
 REPLACE_WAIT = 0.05

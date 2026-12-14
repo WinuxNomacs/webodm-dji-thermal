@@ -23,6 +23,7 @@ from .test_converter import ConverterTestCase, jpegs_in
 
 converter = importlib.import_module("coreplugins.dji-thermal.converter")
 sdk = importlib.import_module("coreplugins.dji-thermal.sdk")
+portable = importlib.import_module("coreplugins.dji-thermal.portable")
 
 PAGE_URL = "/plugins/dji-thermal/sdk/"
 LIBS = "tsdk-core/lib/linux/release_x64/"
@@ -98,6 +99,49 @@ class TestWhichSdk(SdkTestCase):
         sdk.remove()
         self.assertFalse(os.path.exists(self.uploaded))
         self.assertIsNone(sdk.current())
+        sdk.remove()                    # none there: nothing to do
+
+    def test_an_sdk_a_job_is_using_on_windows_is_neither_removed_nor_replaced_and_it_is_said(self):
+        fake_sdk(self.uploaded)
+        os_replace = os.replace
+
+        def held(src, dst):
+            if os.path.basename(src) == "tsdk-core" and os.path.dirname(src) == self.uploaded:
+                raise PermissionError(13, "Permission denied")
+            os_replace(src, dst)
+
+        found = {"sdk_version": "1.8", "api_revisions": [20], "measured": ["M4T.jpg"]}
+        with mock.patch.object(portable.os, "replace", held), mock.patch.object(portable, "REPLACE_TRIES", 1), \
+                mock.patch.object(sdk, "check", return_value=found):
+            with self.assertRaisesRegex(sdk.SdkError, "in use and is kept as it was"):
+                sdk.remove()
+            with self.assertRaisesRegex(sdk.SdkError, "in use and is kept as it was"):
+                sdk.install(self.make_zip([LIBS + "libdirp.so"]))
+        self.assertEqual(sdk.current(), self.uploaded)
+        self.assertEqual(os.listdir(self.uploaded), ["tsdk-core"])
+
+    def test_the_sdks_process_is_ended_before_its_folder_is_replaced_or_removed(self):
+        fake_sdk(self.uploaded)
+        closed = []
+        found = {"sdk_version": "1.8", "api_revisions": [20], "measured": ["M4T.jpg"]}
+        with mock.patch.object(converter.library(), "close_sdk", lambda folder: closed.append((folder, os.path.isdir(folder)))), \
+                mock.patch.object(sdk, "check", return_value=found):
+            sdk.install(self.make_zip([LIBS + "libdirp.so"]))
+            self.assertEqual([os.path.dirname(closed[0][0]), closed[1][0]], [self.uploaded, self.uploaded])
+            sdk.remove()
+        self.assertEqual([there for _, there in closed], [True, True, True])
+
+    def test_the_workers_last_job_ends_the_sdks_process_on_windows_only(self):
+        with mock.patch.object(sdk, "_close") as close:
+            with sdk.used_by_job():
+                pass
+            close.assert_not_called()
+            with mock.patch.object(portable, "RUNNING_HOLDS_FILES", True):
+                with sdk.used_by_job():
+                    with sdk.used_by_job():
+                        pass
+                    close.assert_not_called()       # the other job is still measuring with it
+                close.assert_called_once_with(self.uploaded)
 
     def test_the_sdk_set_at_deployment_is_not_removed_here(self):
         os.environ[sdk.ENV] = fake_sdk(self.path("deployed"))
