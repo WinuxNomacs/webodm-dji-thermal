@@ -96,8 +96,7 @@ def images_path(task):
 
 def read_json(path, default=None):
     try:
-        with open(path) as f:
-            return json.load(f)
+        return json.loads(portable.read(path))
     except (OSError, ValueError):
         return {} if default is None else default
 
@@ -499,6 +498,7 @@ def run_job(module, function, *args, rel=None):
     :param rel: the job's file, given its heartbeat while it runs (see beat)
     :return: {'output': what the run did}
     """
+    import contextlib
     import importlib
     import threading
     datasets = importlib.import_module(module.rsplit('.', 1)[0] + '.datasets')
@@ -511,8 +511,10 @@ def run_job(module, function, *args, rel=None):
         task = datasets.Task.objects.filter(pk=args[0]).first()
         if task is not None:
             threading.Thread(target=datasets.beat, args=(task, args[1], rel, stop), daemon=True).start()
+    sdk = importlib.import_module(module.rsplit('.', 1)[0] + '.sdk')
     try:
-        return {'output': getattr(importlib.import_module(module), function)(*args)}
+        with sdk.used_by_job() if hasattr(sdk, 'used_by_job') else contextlib.nullcontext():
+            return {'output': getattr(importlib.import_module(module), function)(*args)}
     finally:
         stop.set()
 

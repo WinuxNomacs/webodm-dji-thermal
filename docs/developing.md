@@ -38,7 +38,7 @@ Everything the plugin ships is in `dji-thermal/` (the plugin's id, and the relea
 | `sdk.py`, `page.py` | DJI's own Thermal SDK, uploaded on the DJI Thermal page under Administration (`templates/sdk.html`). |
 | `shapes.py` | Shapes, with WebODM's own GDAL (OGR). Never Django's GEOS or a compiled package of the plugin's. |
 | `webodm_versions.py` | What the plugin reads of WebODM that can change between its versions (rio-tiler, a task's crop, the colour maps). Put any new difference here. |
-| `portable.py` | Files the web app and the worker share, handled alike on Linux, macOS and Windows. Put any OS difference here. A path kept in a record or sent to a page is made with `within` (always `/`), files are put in place of others with `replace` or `move_all` (all or none), and a job calls `let_others_in` at each photo. |
+| `portable.py` | Files the web app and the worker share, handled alike on Linux, macOS and Windows. Put any OS difference here. A path kept in a record or sent to a page is made with `within` (always `/`), files are put in place of others with `replace` or `move_all` (all or none) and read with `read` when another process may be replacing them, and a job calls `let_others_in` at each photo. |
 
 ### The pages (JavaScript)
 

@@ -25,6 +25,13 @@ has none).
 WebODM keeps running the version of the plugin it started with: after loading a new zip (or removing the plugin and
 loading it again), restart WebODM so it runs the new one.
 
+WebODM replaces the plugin's whole folder. Your tasks, datasets and worksets aren't in it, but
+[DJI's own Thermal SDK](dji-sdk.md), if you uploaded it, is: upload it again afterwards.
+
+On WebODM's native Windows install, Windows doesn't let a folder be moved or deleted while DJI's SDK runs from it. If
+you uploaded the SDK, then before updating or deleting the plugin, wait for its jobs to finish and choose **Remove** on
+the DJI Thermal page. From version 1.5.0 or earlier, restart WebODM instead, and update before using the plugin.
+
 ## What it installs
 
 WebODM installs the plugin's requirements in the plugin's own folder: dji-thermal-cli, with numpy and Pillow at

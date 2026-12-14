@@ -7,6 +7,12 @@ there fails a photo, never WebODM.
 An upload is DJI's zip as downloaded. Only what the plugin needs is kept: the libraries for this system, DJI's
 License.txt and one sample image per camera, to check the SDK with. It is checked in a staging folder before it
 replaces the SDK in place.
+
+On Windows, the process dji-thermal-cli runs DJI's library in keeps the SDK's folder from being replaced or removed,
+and with it the plugin's, which WebODM moves to update the plugin and deletes to remove it. So none outlives its use:
+the worker ends its own after each job (used_by_job), the web process its own before replacing the SDK, when the
+plugin is disabled (close), and once it was not used for a while (_close_when_idle). Only a job that is measuring
+stands in the way, which is said (IN_USE).
 """
 
 import datetime
@@ -15,7 +21,9 @@ import os
 import platform
 import shutil
 import tempfile
+import threading
 import zipfile
+from contextlib import contextmanager
 
 from . import portable
 
@@ -31,6 +39,17 @@ OLD_PREFIX = '.old-'
 # The processors DJI's libraries are built for (x64 and x86): none for ARM, which an Apple Silicon Mac's Docker runs
 # WebODM on
 SDK_MACHINES = ('x86_64', 'amd64', 'x86', 'i386', 'i686')
+
+
+IN_USE = ("DJI's SDK in place is in use and is kept as it was ({}): wait for the analyses, worksets and mosaics being "
+          "made to finish, then try again")
+
+_jobs = 0       # the worker's jobs running in this process (used_by_job)
+# How long after its last use the web process ends the SDK's process (Windows): far longer than measuring one photo,
+# the most a request does with the settings current() gave it
+IDLE_SECONDS = 60
+_idle = None    # the timer that does
+_idle_lock = threading.Lock()
 
 
 class SdkError(ValueError):
@@ -63,6 +82,48 @@ def _library():
         raise SdkError(decoder_status()[1]) from None
 
 
+def _close(folder):
+    """Ends the process this one runs the SDK in folder in, if any; the next photo measured starts another"""
+    try:
+        _library().close_sdk(folder)
+    except SdkError:        # dji-thermal-cli doesn't load: it runs nothing
+        pass
+
+
+def close():
+    """Ends the process this one runs the SDK in, where it would keep the SDK, and the plugin, from being replaced"""
+    if portable.OPEN_HOLDS_FILES:
+        _close(target_dir())
+
+
+def _close_when_idle(folder):
+    """The SDK in folder is about to be used: its process ends IDLE_SECONDS after the last such use. Not for a job,
+    which measures for as long as it takes and ends it itself (used_by_job)"""
+    global _idle
+    if not portable.OPEN_HOLDS_FILES or _jobs:
+        return
+    with _idle_lock:
+        if _idle is not None:
+            _idle.cancel()
+        _idle = threading.Timer(IDLE_SECONDS, _close, (folder,))
+        _idle.daemon = True
+        _idle.start()
+
+
+@contextmanager
+def used_by_job():
+    """Around a job of WebODM's worker: the last one running in this process ends the SDK's process, where it would
+    keep the SDK from being replaced"""
+    global _jobs
+    _jobs += 1
+    try:
+        yield
+    finally:
+        _jobs -= 1
+        if not _jobs:
+            close()
+
+
 def _has_library(folder):
     try:
         _library().native.find_library(folder)
@@ -82,9 +143,13 @@ def current():
         if not _has_library(deployed):
             raise SdkError("{} is set to {}, which has no DJI Thermal SDK: upload one on the DJI Thermal page"
                            .format(ENV, deployed))
+        _close_when_idle(deployed)
         return deployed
     uploaded = uploaded_dir()
-    return uploaded if _has_library(uploaded) else None
+    if not _has_library(uploaded):
+        return None
+    _close_when_idle(uploaded)
+    return uploaded
 
 
 def read_info(folder):
@@ -221,13 +286,19 @@ def install(zip_path, zip_name='', user=''):
                 _extract(archive, _members(archive.namelist()), stage)
         except (zipfile.BadZipFile, OSError) as e:
             raise SdkError("Not a zip file DJI's Thermal SDK can be read from: {}".format(e)) from None
-        found = check(stage)
+        try:
+            found = check(stage)
+        finally:
+            _close(stage)
         info = {'sdk_version': found['sdk_version'], 'api_revisions': found['api_revisions'],
                 'checked_with': found['measured'], 'zip': os.path.basename(zip_name or zip_path),
                 'installed_at': datetime.datetime.now(datetime.UTC).isoformat(timespec='seconds'),
                 'installed_by': user}
-        with open(os.path.join(stage, INFO_FILE), 'w') as f:
-            json.dump(info, f, indent=2)
+        try:
+            with open(os.path.join(stage, INFO_FILE), 'w') as f:
+                json.dump(info, f, indent=2)
+        except OSError as e:
+            raise SdkError("Cannot write to {}: {}".format(target, e.strerror or e)) from None
         _replace(target, stage)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
@@ -235,23 +306,33 @@ def install(zip_path, zip_name='', user=''):
 
 
 def _replace(target, stage):
-    """The SDK in target replaced by stage's files: the old ones moved aside first, then removed"""
-    old = tempfile.mkdtemp(prefix=OLD_PREFIX, dir=target)
+    """
+    The SDK in target replaced by stage's files (none: removed): the old ones moved aside first, then deleted
+    :raises SdkError: they can't be moved (in use, on Windows): the SDK is left as it was
+    """
+    _close(target)
+    old = None
     try:
-        for name in os.listdir(target):
-            if not name.startswith((STAGING_PREFIX, OLD_PREFIX)):
-                portable.replace(os.path.join(target, name), os.path.join(old, name))
-        for name in os.listdir(stage):
-            portable.replace(os.path.join(stage, name), os.path.join(target, name))
+        old = tempfile.mkdtemp(prefix=OLD_PREFIX, dir=target)
+        moves = [(os.path.join(target, name), os.path.join(old, name)) for name in os.listdir(target)
+                 if not name.startswith((STAGING_PREFIX, OLD_PREFIX))]
+        portable.move_all(moves + [(os.path.join(stage, name), os.path.join(target, name))
+                                   for name in (os.listdir(stage) if stage else [])])
+    except OSError as e:
+        raise SdkError(IN_USE.format(e.strerror or e)) from None
     finally:
-        shutil.rmtree(old, ignore_errors=True)
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
 
 
 def remove():
     """
     Removes the uploaded SDK: temperatures then come from the built-in port.
-    :raises SdkError: the SDK in use was set at deployment (it is the deployment's to remove)
+    :raises SdkError: the SDK in use was set at deployment (it is the deployment's to remove), or a job is using it
     """
     if deploy_dir():
         raise SdkError("The SDK is set at deployment ({}): it is removed by unsetting it there".format(ENV))
-    shutil.rmtree(uploaded_dir(), ignore_errors=True)
+    folder = uploaded_dir()
+    if os.path.isdir(folder):
+        _replace(folder, None)
+        shutil.rmtree(folder, ignore_errors=True)

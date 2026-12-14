@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy as _
 
 from app.plugins import Menu, MountPoint, PluginBase, logger, signals
 
-from . import analyzer_api, converter, datasets, frames_api, inspector_api, model3d_api
+from . import analyzer_api, converter, datasets, frames_api, inspector_api, model3d_api, sdk
 from .analyzer_pages import dataset_page, datasets_page, frame_page, version, viewer_page
 from .api import Describe, TaskConvert, TaskDataset, TaskWorkset, TaskWorksetStart
 from .page import sdk_page
@@ -42,6 +42,10 @@ class Plugin(PluginBase):
             logger.info("DJI Thermal: {}".format(message))
         else:
             logger.warning("DJI Thermal Analyzer plugin enabled, but {}".format(message))
+
+    def disable(self):
+        # Before WebODM deletes the plugin or replaces it (see sdk)
+        sdk.close()
 
     def main_menu(self):
         return [Menu(_("DJI Thermal Analyzer"), self.public_url(""), "fa fa-thermometer-half fa-fw")]
