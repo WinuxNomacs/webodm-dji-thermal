@@ -391,11 +391,19 @@ class TestAnalysis(AnalyzerTestCase):
     def test_a_job_is_found_in_the_brokers_queue_by_its_id(self):
         from worker.celery import app
         with mock.patch.object(type(app), "pool", new_callable=mock.PropertyMock) as pool:
-            client = pool.return_value.acquire.return_value.__enter__.return_value.default_channel.client
+            client = pool.return_value.acquire.return_value.__enter__.return_value.default_channel.conn_or_acquire.return_value.__enter__.return_value
             client.lrange.return_value = [b'{"headers": {"id": "c1"}}', b'{"headers": {"id": "c2"}}']
             self.assertEqual([datasets.queued(i) for i in ("c2", "c3")], [True, False])
             client.lrange.side_effect = ConnectionError("broker unreachable")
             self.assertIsNone(datasets.queued("c2"))
+
+    def test_the_queue_is_read_rightly_just_after_the_worker_was_asked(self):
+        # On the broker itself: read on the worker's question's connection, its late answer came back as the queue
+        for i in range(3):
+            datasets._asked.clear()
+            datasets.worker_has("not-a-job-{}".format(i))
+            self.assertIs(datasets.queued("not-a-job-{}".format(i)), False)
+        datasets._asked.clear()
 
     def test_the_worker_is_asked_once_in_a_while_whether_it_has_a_job(self):
         from worker.celery import app

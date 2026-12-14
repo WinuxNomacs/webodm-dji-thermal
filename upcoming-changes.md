@@ -32,7 +32,9 @@
 - **V6: server load** (`server-load`) — 2026-12-14, built. V6-1 "Photos that saw this spot" reads one pixel of each
   photo, and keeps none in memory (`frames3d.photo_value`). V6-2 the worker is asked once about all the jobs a page
   shows (`conversions.ask_worker`, `datasets.ask_worker`), 0.8 s however many. V6-3 a job's state the disk has no room
-  for is logged, the pages still answer, and datasets can be deleted from them (`datasets.note_job`). Tests:
+  for is logged, the pages still answer, and datasets can be deleted from them (`datasets.note_job`). Found while
+  testing: the queue, read just after the worker was asked, could get that question's late answer instead, and a page
+  showing a queued job answered 500 (`datasets.queued` now reads on a connection of its own). Tests:
   `test_model3d`, `test_analyzer`.
 - **V5: the Analyzer's pages** (`analyzer-pages`) — 2026-12-14, built. V5-1 one task per press of **Create task**, its
   panel closed and opened again included (`conversions.js` `creating`). V5-2 the Worksets tab is drawn again part by

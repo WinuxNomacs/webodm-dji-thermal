@@ -393,8 +393,11 @@ def queued(celery_task_id):
     """Whether a job waits in the broker's queue, for a worker to take it; None when the broker doesn't answer"""
     try:
         from worker.celery import app
-        with app.pool.acquire(block=True, timeout=ASK_SECONDS) as connection:
-            messages = connection.default_channel.client.lrange(app.conf.task_default_queue, 0, -1)
+        # A client of its own (conn_or_acquire): the channel's may still have the answer to the worker's last question
+        # (ask_worker) to read, which it would give as the queue's
+        with app.pool.acquire(block=True, timeout=ASK_SECONDS) as connection, \
+                connection.default_channel.conn_or_acquire() as client:
+            messages = client.lrange(app.conf.task_default_queue, 0, -1)
     except Exception:  # noqa: BLE001 - unreachable, or not Redis
         return None
     wanted = celery_task_id.encode()
