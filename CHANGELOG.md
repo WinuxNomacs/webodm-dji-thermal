@@ -13,7 +13,8 @@ it again afterwards; on native Windows, restart WebODM before updating too.
 **Changed**
 
 - **WebODM 4.0.0 is the oldest version the plugin runs on.** The docs say how to stay on, or go back to, 1.5.0 on 3.x.
-- **WebODM asks you to restart it after installing the plugin**: until then the plugin's pages could answer "not found".
+- **Restart WebODM after installing the plugin too**, as WebODM 4.1.1 now asks: until then the plugin's pages may answer
+  "not found".
 - dji-thermal-cli 1.16.0 (was 1.15.0).
 
 **Fixed: WebODM 4.1**
