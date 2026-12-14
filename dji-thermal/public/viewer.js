@@ -430,6 +430,7 @@
         var csrf = (page.querySelector("input[name=csrfmiddlewaretoken]") || {}).value;
         var v = null, tab = null, styles = {}, map = null, L = null, layer = null, timer = null, hover = null, fitted = false;
         var mapReady = null, pick = null, pickLayer = null;
+        var drawn = null;       // the mosaics and tab as last drawn: a poll that brings the same ones draws nothing again
         // The point a click kept the readout on (until "Follow the cursor" or Esc), and its marker
         var pinned = null, pinLayer = null;
         // Temperature On Pointer: the temperature beside the pointer, as the user chose (off until they do)
@@ -445,6 +446,9 @@
             $("ta-viewer-status").className = "ta-status" + (s.cls ? " " + s.cls : "");
             $("ta-viewer-status").innerHTML = s.text;
         }
+
+        // What Build or Cancel answered, kept until the next one (the status line is drawn again at each poll)
+        var say = core.notice($("ta-viewer-notice"));
 
         function current() { return (v.tabs || []).filter(function (t) { return t.tab === tab; })[0]; }
 
@@ -647,7 +651,13 @@
                 follow();
             }
             if (!tab || !current()) tab = v.tabs[0].tab;
-            return renderTab();
+            var shown = JSON.stringify([tab, v.built_at, v.tabs, v.kinds, v.palettes, v.unit, v.project]);
+            if (shown === drawn) return Promise.resolve();
+            drawn = shown;
+            return renderTab().catch(function (e) {
+                drawn = null;
+                throw e;
+            });
         }
 
         // A reload that failed while the mosaics are built is tried again, less often: one dropped request must not
@@ -670,9 +680,10 @@
         }
 
         function post(url, failure) {
+            say("");
             return fetchFn(url, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
                 .then(core.readJson, core.unreachable).then(function (r) {
-                    if (!r.ok) return status({text: esc(core.errorText(r.data, failure)), cls: "text-danger"});
+                    if (!r.ok) return say(esc(core.errorText(r.data, failure)));
                     return load();
                 });
         }

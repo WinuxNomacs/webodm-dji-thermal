@@ -8,7 +8,7 @@
 - **Bug-fix phases from the review of 2026-12-13** (V1 to V6, all in the next release, in this
   order (the user, 2026-12-13); the details under "Review of
   2026-12-13" below): V1 lost photos and uploads (done), V2 the 3D page on WebODM 4.1.x (done), V3 native Windows (done), V4 wrong or
-  missing readings (done), V5 the Analyzer's pages, V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
+  missing readings (done), V5 the Analyzer's pages (done), V6 server load. "Drop WebODM 3.x" came between V1 and V2 (done).
 - **GitHub issue 2** (the Windows heartbeat bug, fixed and checked): once released, reply on it and close it (the user: no
   reply before).
 - **Check the plugin on WebODM 4.1.x** (the user, 2026-12-13: the next phase, after the bug above): 4.1.0 is of
@@ -29,6 +29,13 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **V5: the Analyzer's pages** (`analyzer-pages`) — 2026-12-14, built. V5-1 one task per press of **Create task**, its
+  panel closed and opened again included (`conversions.js` `creating`). V5-2 the Worksets tab is drawn again part by
+  part (`merge`): what didn't change keeps its focus, typed text, scrolling and selection; a workset's files are loaded
+  again only when a job changed them (`filesState`). V5-3 the mosaics' page draws its map and controls again only when
+  the mosaics changed (`viewer.js` `drawn`). V5-4 what an action answered has a line of its own, kept until the next
+  action (`core.notice`), on the datasets list, the dataset's page and the mosaics' page. V5-5 files that couldn't be
+  loaded say so, with Try again. Tests: `analyzer.test.js`.
 - **V4: wrong or missing readings** (`wrong-readings`) — 2026-12-14, built. V4-0 mosaics are made of the workset's own
   photos (`mosaics.worksets_jpegs`), and those an earlier version built with more say so (`mosaic_outdated`). V4-1, V4-3
   and V4-5 the frame page: the picture, readings, tools and downloads are out of reach until they are the chosen
@@ -3755,7 +3762,7 @@ each before fixing it, and see its test fail first.
 - V4-6 The 2D Inspector says nothing when removing a measurement, finding a mosaic's frames or loading the saved ones
   fails; a region's isotherm share is missing when the isotherm changed while it was measured.
 
-**V5. The Analyzer's pages**
+**V5. The Analyzer's pages** (built 2026-12-14, all of them; see Done)
 - V5-1 [C][E] **Create task** can make two tasks: the 2 s poll draws its button enabled again (`conversions.js`).
 - V5-2 [C][E] The Worksets tab is drawn again every 2 s while a workset runs: the field typed in loses its focus, the
   Files table its place.
