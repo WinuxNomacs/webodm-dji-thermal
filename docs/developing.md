@@ -137,7 +137,7 @@ Take a dataset's analysis:
    cancelling or starting again stops it at its next write.
 5. The page polls `GET .../datasets/<id>` and shows the job's progress and, once done, the analysis. Each poll checks
    the job (`check_stale`): a heartbeat 5 seconds late has it ask WebODM's worker whether it still has the job
-   (`worker_has`, Celery's `query_task`, cached a few seconds), failing it when not; a job not started is marked
+   (`worker_has`, Celery's `query_task`, cached a few seconds; a page asks about all its jobs at once, `conversions.ask_worker`), failing it when not; a job not started is marked
    `waiting` while no worker answers.
 
 Conversions (`conversions.convert`), mosaics (`mosaics.make`) and the frame page's figures (`frames.measure_all`)

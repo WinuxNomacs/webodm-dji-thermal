@@ -693,6 +693,17 @@ def cancel(task, cid):
     datasets.update_size(task)
 
 
+def ask_worker(tasks):
+    """The worker asked at once about every job of these datasets that check_stale would ask it about, one at a time"""
+    from . import mosaics
+    states = []
+    for task in tasks:
+        states.append((datasets.job(task), 'analyzing'))
+        for cid in ids(task):
+            states += [(job(task, cid), 'converting'), (mosaics.job(task, cid), 'building')]
+    datasets.ask_worker([s['celery_task_id'] for s, running in states if s['status'] == running and datasets.overdue(s)])
+
+
 def check_stale(task, cid):
     from . import mosaics
     mosaics.check_stale(task, cid)

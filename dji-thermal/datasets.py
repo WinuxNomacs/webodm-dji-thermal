@@ -348,7 +348,34 @@ def age(state, key):
         return None
 
 
-_asked = {}
+_asked = {}                             # what the worker answered last: {Celery job: (when, worker_has's answer)}
+_asked_lock = threading.Lock()
+
+
+def _answered(celery_task_id):
+    """The worker's answer about a job while it is kept, as (answer,), or None"""
+    with _asked_lock:
+        found = _asked.get(celery_task_id)
+    return (found[1],) if found and time.monotonic() - found[0] < ASKED_SECONDS else None
+
+
+def ask_worker(celery_task_ids):
+    """Asks WebODM's worker, in one question, which of these jobs it has, but those it answered about lately (the
+    answers: worker_has). A question takes ASK_SECONDS however many jobs it is about."""
+    wanted = sorted({i for i in celery_task_ids if _answered(i) is None})
+    if not wanted:
+        return
+    try:
+        from worker.celery import app
+        replies = app.control.inspect(timeout=ASK_SECONDS).query_task(*wanted)
+    except Exception:  # noqa: BLE001 - the broker unreachable: no answer
+        replies = None
+    t = time.monotonic()
+    with _asked_lock:
+        for k in [k for k, (at, _) in _asked.items() if t - at >= ASKED_SECONDS]:
+            del _asked[k]
+        for i in wanted:
+            _asked[i] = (t, any(i in (r or {}) for r in replies.values()) if replies else None)
 
 
 def worker_has(celery_task_id):
@@ -358,20 +385,8 @@ def worker_has(celery_task_id):
     :return: True, False when the workers answered without it (a job not started yet may be queued behind others), or
         None when none answered (none running, or the broker unreachable)
     """
-    t = time.monotonic()
-    found = _asked.get(celery_task_id)
-    if found and t - found[0] < ASKED_SECONDS:
-        return found[1]
-    try:
-        from worker.celery import app
-        replies = app.control.inspect(timeout=ASK_SECONDS).query_task(celery_task_id)
-    except Exception:  # noqa: BLE001 - the broker unreachable: no answer
-        replies = None
-    has = any(celery_task_id in (r or {}) for r in replies.values()) if replies else None
-    for k in [k for k, (at, _) in _asked.items() if t - at >= ASKED_SECONDS]:
-        _asked.pop(k, None)
-    _asked[celery_task_id] = (t, has)
-    return has
+    ask_worker([celery_task_id])
+    return (_answered(celery_task_id) or (None,))[0]
 
 
 def queued(celery_task_id):
@@ -396,13 +411,28 @@ def lost(task, rel, state):
     missing = worker_has(celery_task_id) is False and queued(celery_task_id) is False
     since = age(state, 'missing_since')
     if missing != (since is not None):
-        update_job(task, if_run=state.get('run_id'), rel=rel, missing_since=now() if missing else '')
+        note_job(task, state, rel, missing_since=now() if missing else '')
     return missing and since is not None and since >= LOST_SECONDS
 
 
 def waiting(state):
     """A job not started yet while no worker answered (see check_stale): it runs once WebODM's worker does"""
     return bool(state.get('waiting')) and not state.get('heartbeat_at')
+
+
+def overdue(state):
+    """Whether a running job is one to ask the worker about: its heartbeat late, or not started for as long"""
+    beat = age(state, 'heartbeat_at')
+    return bool(state.get('celery_task_id')) and ((age(state, 'started_at') or 0) if beat is None else beat) > LATE_SECONDS
+
+
+def note_job(task, state, rel, **fields):
+    """What the server found out about a job (state, as read) saved in its state. A full disk can't keep it: the pages
+    still answer, for the space to be made by deleting from them, and it is found out again at the next look"""
+    try:
+        update_job(task, if_run=state.get('run_id'), rel=rel, **fields)
+    except OSError as e:
+        logger.warning("DJI Thermal Analyzer could not save the state of a job of %s: %s", task, e)
 
 
 def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
@@ -418,22 +448,23 @@ def check_stale(task, rel=JOB_FILE, running='analyzing', what='analysis'):
     celery_task_id = state.get('celery_task_id')
     beat = age(state, 'heartbeat_at')
     gone = job_gone(celery_task_id)
-    if not gone and beat is not None and beat > LATE_SECONDS and celery_task_id:
+    late = overdue(state)
+    if not gone and beat is not None and late:
         has = worker_has(celery_task_id)
         # True: still running, its heartbeat held up (the dataset's lock held long, a busy worker)
         gone = has is False or (has is None and (portable.BUSY_WORKER_ANSWERS or beat > STALE_SECONDS))
-    late = beat is None and celery_task_id and (age(state, 'started_at') or 0) > LATE_SECONDS
+    queued_late = beat is None and late
     if gone:
-        update_job(task, if_run=state.get('run_id'), rel=rel, status='failed', progress=0, run_id='', waiting=False,
-                   error="The {} job stopped before it finished".format(what))
-    elif late and lost(task, rel, state):
-        update_job(task, if_run=state.get('run_id'), rel=rel, status='failed', progress=0, run_id='', waiting=False,
-                   error="The {} job never started: WebODM was restarted while it waited its turn. Start it "
-                         "again".format(what))
-    elif late:
+        note_job(task, state, rel, status='failed', progress=0, run_id='', waiting=False,
+                 error="The {} job stopped before it finished".format(what))
+    elif queued_late and lost(task, rel, state):
+        note_job(task, state, rel, status='failed', progress=0, run_id='', waiting=False,
+                 error="The {} job never started: WebODM was restarted while it waited its turn. Start it "
+                       "again".format(what))
+    elif queued_late:
         unanswered = portable.BUSY_WORKER_ANSWERS and worker_has(celery_task_id) is None
         if unanswered != bool(state.get('waiting')):
-            update_job(task, if_run=state.get('run_id'), rel=rel, waiting=unanswered)
+            note_job(task, state, rel, waiting=unanswered)
     return task
 
 

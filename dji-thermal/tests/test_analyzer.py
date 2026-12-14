@@ -413,6 +413,35 @@ class TestAnalysis(AnalyzerTestCase):
             self.assertEqual(inspect.return_value.query_task.call_count, 4)
         datasets._asked.clear()
 
+    def test_the_datasets_list_asks_the_worker_once_about_all_its_queued_jobs(self):
+        from worker.celery import app
+        started = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=60)).isoformat()
+        ids = ["q1", "q2", "q3"]
+        tasks = [self.create(name=n) for n in ids]
+        for task, i in zip(tasks, ids):
+            datasets.update_job(task, status="analyzing", run_id="run", started_at=started, heartbeat_at="", celery_task_id=i)
+        datasets._asked.clear()
+        with mock.patch.object(datasets, "job_gone", return_value=False), mock.patch.object(app.control, "inspect") as inspect:
+            inspect.return_value.query_task.side_effect = lambda *asked: {"celery@a": {i: ["reserved", {}] for i in asked}}
+            found = self.client.get(API).data["datasets"]
+            self.assertEqual([d["status"] for d in found], ["analyzing"] * 3)
+            self.assertEqual([c.args for c in inspect.return_value.query_task.call_args_list], [tuple(ids)])
+            datasets._asked.clear()
+            self.client.get("{}/{}".format(API, tasks[0].id))
+            self.assertEqual(inspect.return_value.query_task.call_args.args, ("q1",))
+        datasets._asked.clear()
+
+    def test_with_the_disk_full_the_datasets_are_still_listed_and_can_be_deleted(self):
+        task = self.create()
+        datasets.update_job(task, status="analyzing", run_id="run", celery_task_id="gone")
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(datasets, "job_gone", return_value=True), mock.patch.object(datasets, "write_json", side_effect=full):
+            found = self.client.get(API)
+            self.assertEqual((found.status_code, len(found.data["datasets"])), (200, 1))
+            self.assertEqual(self.client.get("{}/{}".format(API, task.id)).status_code, 200)
+            self.assertEqual(self.client.delete("{}/{}".format(API, task.id)).status_code, 204)
+        self.assertEqual(self.client.get(API).data["datasets"], [])
+
     def test_a_running_job_writes_its_heartbeat_only_while_it_is_the_jobs_run(self):
         task = self.create()
         datasets.update_job(task, status="analyzing", run_id="run", heartbeat_at="")

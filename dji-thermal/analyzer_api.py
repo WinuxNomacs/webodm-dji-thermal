@@ -252,7 +252,9 @@ class DatasetView(APIView):
 class DatasetListCreate(DatasetView):
     def get(self, request):
         """The datasets of every project the user can view, newest first, and the projects they can add one to"""
-        found = [summary(datasets.check_stale(t), request.user) for t in datasets.visible(request.user)]
+        tasks = datasets.visible(request.user)
+        conversions.ask_worker(tasks)
+        found = [summary(datasets.check_stale(t), request.user) for t in tasks]
         projects = [{'id': p.id, 'name': p.name} for p in datasets.viewable_projects(request.user).order_by('name')
                     if request.user.has_perm('change_project', p)]
         return Response({'datasets': found, 'projects': projects})
@@ -274,7 +276,9 @@ class DatasetListCreate(DatasetView):
 class DatasetDetail(DatasetView):
     def get(self, request, pk):
         """The dataset; ?analysis=<its stamp> leaves out an analysis the page already has"""
-        return Response(detail(datasets.check_stale(get_dataset(request, pk)), request.user,
+        task = get_dataset(request, pk)
+        conversions.ask_worker([task])
+        return Response(detail(datasets.check_stale(task), request.user,
                                request.query_params.get('analysis')))
 
     def patch(self, request, pk):
@@ -568,6 +572,7 @@ def palette_thumbnail(task, path, palette, size=THUMBNAIL_SIZE):
 class ConversionListCreate(DatasetView):
     def get(self, request, pk):
         task = get_dataset(request, pk)
+        conversions.ask_worker([task])
         return Response([conversion_summary(conversions.check_stale(task, cid), cid)
                          for cid in reversed(conversions.ids(task))])
 
