@@ -6,8 +6,9 @@ For WebODM 4.0.0 and later (checked on 4.0.0 and 4.1.1), in Docker (Linux, Windo
 installer. **WebODM 3.x is no longer supported: stay on version 1.5.0 there**, the last for it. Bug fixes only: your
 datasets, worksets, measurements and tasks are kept, and temperatures are measured as in 1.5.0.
 
-Updating: load the zip, then **restart WebODM**. If you uploaded DJI's SDK, upload it again afterwards. On native
-Windows, restart WebODM before loading the zip too, if you uploaded the SDK.
+Updating: let the plugin's jobs finish, then update it from WebODM's plugin list, or delete it there and load the new
+zip, and **restart WebODM** ([Updating](docs/installing.md#updating-or-reinstalling)). If you uploaded DJI's SDK, upload
+it again afterwards; on native Windows, restart WebODM before updating too.
 
 **Changed**
 

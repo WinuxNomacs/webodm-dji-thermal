@@ -24,10 +24,13 @@ has none).
 
 ## Updating or reinstalling
 
-WebODM keeps running the version of the plugin it started with: after loading a new zip (or removing the plugin and
-loading it again), restart WebODM so it runs the new one.
+1. Wait for the plugin's jobs to finish: one started between the update and the restart fails, and has to be started
+   again.
+2. **From WebODM's plugin list**, in **Administration > Plugins**, update **DJI Thermal Analyzer**. **With a zip**,
+   delete the plugin there first (its bin icon), then load the new zip: WebODM refuses one while the plugin is there.
+3. Restart WebODM: until then it runs the version it started with.
 
-WebODM replaces the plugin's whole folder. Your tasks, datasets and worksets aren't in it, but
+The plugin's whole folder is replaced. Your tasks, datasets and worksets aren't in it, but
 [DJI's own Thermal SDK](dji-sdk.md), if you uploaded it, is: upload it again afterwards.
 
 On WebODM's native Windows install, Windows doesn't let a folder be moved or deleted while DJI's SDK runs from it. If
