@@ -36,6 +36,11 @@ class Plugin(PluginBase):
         if removed:
             logger.info("DJI Thermal: removed the metadata of versions no longer pinned: {}".format(", ".join(removed)))
 
+    def requires_restart(self):
+        # WebODM answers with several web processes, and only the one that installs or enables a plugin loads it: until
+        # a restart the others answer its pages with "not found". True makes WebODM tell the user to restart.
+        return True
+
     def enable(self):
         ok, message = converter.decoder_status()
         if ok:

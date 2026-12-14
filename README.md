@@ -71,7 +71,8 @@ version 1.5.0 of the plugin, the last for it: see [Installing](docs/installing.m
   webpack of its own (its native Windows install has none).
 
 WebODM installs the plugin's requirements in the plugin's own folder: dji-thermal-cli, with numpy and Pillow at
-WebODM's own versions. Restart WebODM if it asks you to.
+WebODM's own versions. Restart WebODM after installing or updating the plugin: until then its pages may answer
+"not found".
 
 The plugin calls no outside service: photos are converted, analyzed and mosaicked on your WebODM server. The mosaic
 viewer's base layers are WebODM's own, loaded by your browser as on WebODM's other maps.
