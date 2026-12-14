@@ -491,7 +491,7 @@
     // A task from a conversion (info: its task endpoint's): its name, the WebODM plan's options to tick and edit, and
     // what stops or warns against it (draft: the fields as they were, to keep across a redraw). The processing node is
     // set in WebODM, which starts processing the task once it has one
-    function taskHtml(info, draft) {
+    function taskHtml(info, draft, creating) {
         var html = '<div class="ta-task-head"><strong>New task</strong> from ' + core.count(info.frames, "temperature TIFF", "temperature TIFFs") +
             ", in " + esc(info.project.name) + "</div>";
         var close = '<button type="button" class="btn btn-default btn-xs" data-act="task">Close</button>';
@@ -513,7 +513,7 @@
             "own panel (the node, the options), and processing starts once it is saved.</p>";
         html += '<div class="ta-task-actions"><input type="text" class="form-control input-sm" name="task-name" maxlength="255" value="' +
             esc(d.name !== undefined ? d.name : info.name) + '" placeholder="Name" aria-label="Task name">' +
-            '<button type="button" class="btn btn-primary btn-xs" data-act="task-create"' + (info.can_create ? "" : " disabled") +
+            '<button type="button" class="btn btn-primary btn-xs" data-act="task-create"' + (info.can_create && !creating ? "" : " disabled") +
             '><i class="fa fa-plus"></i> Create task</button> ' + close + '</div><div class="ta-task-message"></div>';
         return html;
     }
@@ -888,6 +888,54 @@
     }
 
     // ctx: {doc, fetchFn, api, csrf, datasetId, onChange (the dataset's conversions changed: reload it)}
+    // The parts of the list kept in place when it is drawn again: a workset's card and its heading, whose own parts are
+    // drawn again one by one, and its Files and task panels, drawn on their own ("" for the rest)
+    function partOf(el) {
+        if (el.hasAttribute("data-task")) return "task";
+        if (el.hasAttribute("data-files")) return "files";
+        if (el.classList.contains("ta-conversion-head")) return "head";
+        return el.hasAttribute("data-id") ? "card " + el.getAttribute("data-id") : "";
+    }
+    function hasParts(name) { return name === "head" || name.indexOf("card ") === 0; }
+
+    // The HTML each element was drawn from, so that the next drawing replaces only those it changes
+    function remember(el) {
+        el.taHtml = el.outerHTML;
+        if (hasParts(partOf(el))) [].forEach.call(el.children, remember);
+    }
+
+    // An element's children made those of another, those alike left as they are: a field keeps its focus and what was
+    // typed, a table its scrolling, a button the press it is getting
+    function merge(el, next) {
+        var at = el.firstElementChild;
+        [].slice.call(next.children).forEach(function (n) {
+            var name = partOf(n), html = n.outerHTML, same = at;
+            while (same && (name ? partOf(same) !== name : same.taHtml !== html)) {
+                same = !name && partOf(same) ? null : same.nextElementSibling;
+            }
+            if (!same) {
+                remember(n);
+                el.insertBefore(n, at);
+                return;
+            }
+            while (at !== same) {
+                var old = at;
+                at = at.nextElementSibling;
+                el.removeChild(old);
+            }
+            at = same.nextElementSibling;
+            if (!name) return;
+            if (same.className !== n.className) same.className = n.className;
+            same.hidden = n.hidden;
+            if (hasParts(name)) merge(same, n);
+        });
+        while (at) {
+            var gone = at;
+            at = at.nextElementSibling;
+            el.removeChild(gone);
+        }
+    }
+
     function init(ctx) {
         var doc = ctx.doc, fetchFn = ctx.fetchFn, root$ = function (i) { return doc.getElementById(i); };
         var base = ctx.api + "datasets/" + ctx.datasetId + "/conversions/";
@@ -901,6 +949,9 @@
         var mosaicsOpen = shownFiles(storage, ctx.datasetId, MOSAICS_PREFIX);   // and whose Mosaics are
         var results = {}, sorts = {};                     // each one's files as loaded, and how its table is sorted
         var picks = {}, polls = {};                       // each one's images selected and under the mouse; its reload while measuring
+        // Its files' last request, the workset as it was then (asked again once a job changed it), and why it failed
+        var asked = {}, loadedAs = {}, failures = {};
+        var creating = {};                                // the worksets a task is being created from
         var mosaicPicks = {};                             // and its mosaics selected and under the mouse
         // The source frames' thumbnails and pictures, in the workset's palette when it chose one, else
         // the user's preferred DJI palette when they have one (a workset's own frames, even in a dataset never analyzed)
@@ -999,13 +1050,20 @@
         function renderList() {
             var list = (dataset && dataset.conversions) || [];
             root$("ta-convert-count").textContent = list.length || "";
-            var el = taskPanel();
-            if (el && task.info && el.querySelector('[name="task-name"]')) task.draft = readTaskForm(el, task.info).draft;
-            root$("ta-conversions").innerHTML = listHtml(list, dataset && dataset.can_change, base, open, fresh,
+            var next = doc.createElement("template");
+            next.innerHTML = listHtml(list, dataset && dataset.can_change, base, open, fresh,
                 dataset && dataset.defaults, menu, viewerBase, ctx.dashboard, dataset && dataset.parent, mosaicsOpen, mosaicViews());
-            open.forEach(function (id) { renderFiles(id); loadFiles(id); });
+            merge(root$("ta-conversions"), next.content);
+            open.forEach(function (id) {
+                renderFiles(id);
+                if (loadedAs[id] !== filesState(id)) loadFiles(id);
+            });
             mosaicsOpen.forEach(renderMosaicDetail);
-            renderTask();
+            // The task panel as it is, with what was typed in it; another workset's emptied
+            [].forEach.call(root$("ta-conversions").querySelectorAll("[data-task]"), function (el) {
+                if (el !== taskPanel()) el.innerHTML = "";
+                else if (!el.firstChild) renderTask();
+            });
         }
 
         function taskPanel() {
@@ -1014,7 +1072,7 @@
 
         function renderTask() {
             var el = taskPanel();
-            if (el && task.info) el.innerHTML = taskHtml(task.info, task.draft);
+            if (el && task.info) el.innerHTML = taskHtml(task.info, task.draft, creating[task.id]);
             else if (el) el.innerHTML = '<p class="text-muted">Loading…</p>';
         }
 
@@ -1043,16 +1101,20 @@
 
         function createTask() {
             var el = taskPanel();
-            if (!el || !task.info) return;
+            if (!el || !task.info || creating[task.id]) return;
+            var id = task.id;
             var form = readTaskForm(el, task.info);
             task.draft = form.draft;
             if (form.problem) return taskMessage(esc(form.problem), "text-danger");
-            var btn = el.querySelector('[data-act="task-create"]');
-            btn.disabled = true;
-            return send(base + task.id + "/task", "POST", form.data).then(function (r) {
-                btn.disabled = false;
-                if (!r.ok) return taskMessage(esc(core.errorText(r.data, "Could not create the task.")), "text-danger");
-                task = null;
+            el.querySelector('[data-act="task-create"]').disabled = true;
+            creating[id] = true;
+            return send(base + id + "/task", "POST", form.data).then(function (r) {
+                delete creating[id];
+                // The panel may have been closed, or opened again, meanwhile
+                var shown = task && task.id === id && taskPanel(), btn = shown && shown.querySelector('[data-act="task-create"]');
+                if (btn) btn.disabled = !task.info.can_create;
+                if (!r.ok) return (btn ? taskMessage : message)(esc(core.errorText(r.data, "Could not create the task.")), "text-danger");
+                if (shown) task = null;
                 message('<i class="fa fa-check"></i> Task created: <a href="' + esc(taskUrl(ctx.dashboard, r.data)) + '">' + esc(r.data.name) +
                     "</a>, waiting for a processing node: open it and choose <em>Set a processing node</em> to start it.", "text-success");
                 return ctx.onChange();
@@ -1095,10 +1157,20 @@
 
         function renderFiles(id) {
             var el = filesPanel(id);
-            if (el && results[id]) {
-                el.innerHTML = resultsHtml(results[id], base, Object.assign({}, sorts[id], {selected: pick(id).selected, thumbs: thumbsUrl(id)}));
-                renderDetail(id);
-            } else if (el) el.innerHTML = '<p class="text-muted">Loading…</p>';
+            if (!el) return;
+            var table = el.querySelector(".ta-results-scroll"), top = table && table.scrollTop;
+            var drawn = core.draw(el, results[id] ? resultsHtml(results[id], base, Object.assign({}, sorts[id], {thumbs: thumbsUrl(id)})) :
+                failures[id] !== undefined ? '<p class="text-danger">Could not load the files' + (failures[id] ? ": " + esc(failures[id]) : ".") +
+                    ' <button type="button" class="btn btn-default btn-xs" data-act="files-again"><i class="fa fa-redo"></i> Try again</button></p>' :
+                '<p class="text-muted">Loading…</p>');
+            if (drawn && top && el.querySelector(".ta-results-scroll")) el.querySelector(".ta-results-scroll").scrollTop = top;
+            selectionChanged(id);
+        }
+
+        // What of a workset its files follow: they are loaded again when it changes
+        function filesState(id) {
+            var c = conversionOf(id) || {};
+            return JSON.stringify([c.name, c.status, c.converted, c.skipped, c.removed, c.file_count, c.size]);
         }
 
         // A workset's detail pane: the images selected, else the one under the mouse
@@ -1114,7 +1186,7 @@
             var paths = p.selected.length ? p.selected : p.hovered ? [p.hovered] : [];
             var html = resultDetailHtml(results[id], paths, p.selected.length > 0, detailUrls(id));
             pane.hidden = !html;
-            if (pane.innerHTML !== html) pane.innerHTML = html;
+            core.draw(pane, html);
         }
 
         // The selection changed: the rows marked (the table kept as it is, scrolled where it was) and the pane
@@ -1179,7 +1251,7 @@
             var kinds = p.selected.length ? p.selected : p.hovered ? [p.hovered] : [];
             var html = mosaicDetailHtml(c, kinds, p.selected.length > 0, {base: base + id, viewer: viewerBase ? viewerBase + id : null});
             pane.hidden = !html;
-            if (pane.innerHTML !== html) pane.innerHTML = html;
+            core.draw(pane, html);
         }
 
         function mosaicSelectionChanged(id) {
@@ -1293,6 +1365,7 @@
                 if (!r) return;
                 if (!r.ok) return message(esc(core.errorText(r.data, "Could not remove the images from " + c.name + ".")), "text-danger");
                 results[id] = r.data;
+                asked[id] = (asked[id] || 0) + 1;       // an answer asked for before is older
                 p.selected = [];
                 p.hovered = null;
                 p.anchor = null;
@@ -1304,17 +1377,25 @@
         // A workset's files; loaded again every few seconds while its frames are being measured
         function loadFiles(id) {
             clearTimeout(polls[id]);
-            return fetchFn(base + id, {credentials: "same-origin"}).then(core.readJson).then(function (r) {
-                if (!r.ok) return retry();
+            var turn = asked[id] = (asked[id] || 0) + 1;
+            loadedAs[id] = filesState(id);
+            return fetchFn(base + id, {credentials: "same-origin"}).then(core.readJson, core.unreachable).then(function (r) {
+                if (turn !== asked[id]) return;
+                if (!r.ok) return retry(core.errorText(r.data, ""));
                 results[id] = r.data;
+                delete failures[id];
                 renderFiles(id);
                 if (r.data.figures_status === "measuring") {
                     polls[id] = setTimeout(function () { if (open.indexOf(id) >= 0) loadFiles(id); }, FIGURES_POLL_MS);
                 }
-            }, retry);
+            });
 
-            // Tried again, less often, while its frames were being measured: one dropped request must not stop the reloads
-            function retry() {
+            // Said when there are no files to show, and tried again at the next poll, or, less often, while its frames
+            // were being measured: one dropped request must not stop the reloads
+            function retry(reason) {
+                loadedAs[id] = null;
+                failures[id] = reason;
+                renderFiles(id);
                 if (results[id] && results[id].figures_status === "measuring") {
                     polls[id] = setTimeout(function () { if (open.indexOf(id) >= 0) loadFiles(id); }, FIGURES_POLL_MS * 5);
                 }
@@ -1554,7 +1635,9 @@
                 if (th) {
                     var key = th.getAttribute("data-sort"), before = sorts[fid] || {sort: "path"};
                     sorts[fid] = {sort: key, desc: before.sort === key ? !before.desc : false};
-                    return renderFiles(fid);
+                    renderFiles(fid);
+                    filesPanel(fid).querySelector(".ta-results-scroll").scrollTop = 0;
+                    return;
                 }
                 if (e.target.closest('[data-act="detail-close"]')) {
                     pick(fid).selected = [];
@@ -1611,7 +1694,12 @@
             } else if (act === "files") {
                 open = open.indexOf(id) >= 0 ? open.filter(function (x) { return x !== id; }) : open.concat([id]);
                 keepShownFiles(storage, ctx.datasetId, open);
+                loadedAs[id] = null;    // shown again: as it is now, and followed while its frames are measured
                 renderList();
+            } else if (act === "files-again") {
+                delete failures[id];
+                renderFiles(id);
+                loadFiles(id);
             } else if (act === "mosaic-files") {
                 mosaicsOpen = mosaicsOpen.indexOf(id) >= 0 ? mosaicsOpen.filter(function (x) { return x !== id; }) : mosaicsOpen.concat([id]);
                 keepShownFiles(storage, ctx.datasetId, mosaicsOpen, MOSAICS_PREFIX);

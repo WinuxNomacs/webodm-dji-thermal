@@ -114,6 +114,11 @@ for example while WebODM is starting. Start it again once WebODM is up.
 The page lost the server for a moment (a dropped connection, or WebODM restarting). It keeps trying every few
 seconds, and shows the job's progress again once the server answers.
 
+**"Could not load the files: …"**
+
+A workset's Files table could not be loaded: the message gives the reason when the server answered. It is loaded again
+by itself while a job runs; otherwise press **Try again**.
+
 **"Could not measure the frames for the table: …"**
 
 A workset's Files table shows each frame's temperatures and measurement values, measured in WebODM's worker. The

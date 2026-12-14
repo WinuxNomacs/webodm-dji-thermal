@@ -1127,7 +1127,7 @@ describe("a dataset's page", () => {
         expect(JSON.parse(fetchFn.mock.calls.filter(c => c[1] && c[1].method === "POST")[0][1].body)).toEqual({files: ["thermal/b_T.JPG", "thermal/a_T.JPG"]});
         expect([...tab.querySelectorAll("tbody tr")].map(r => r.getAttribute("data-path"))).toEqual(["rgb/a_V.JPG"]);
         expect(pane().hidden).toBe(true);
-        expect(document.getElementById("ta-status").textContent).toContain("2 files removed. Analyze again");
+        expect(document.getElementById("ta-notice").textContent).toContain("2 files removed. Analyze again");
 
         // Disabled with why while a workset converts; not there for who can't change the dataset
         const urls = {files: "/f?file=", picture: "/t"};
@@ -2657,6 +2657,167 @@ describe("a task made from a conversion", () => {
     });
 });
 
+describe("the Analyzer's pages while a job runs", () => {
+    const API = "/api/plugins/dji-thermal/";
+    const URL5 = API + "datasets/5";
+    const C9 = URL5 + "/conversions/9";
+    const $ = id => document.getElementById(id);
+    const refuse = error => () => Promise.resolve({ok: false, status: 400, json: () => Promise.resolve({error})});
+    const INFO = {options: [], problems: [], warnings: [], frames: 2, project: {id: 2, name: "Warehouse"}, name: "Roof - Nadir",
+                  process_args: [], can_create: true};
+    const FILES = {results: {files: [{path: "a_T.JPG", ok: true, outputs: ["a.tif"]}, {path: "b_T.JPG", ok: true, outputs: ["b.tif"]}]}};
+    // A dataset with a finished workset (9) and another converting (8), as far as it is at each poll
+    const at = (progress, extra) => Object.assign({}, DATASET, {analysis: ANALYSIS, defaults: DEFAULTS, conversions: [
+        Object.assign({}, CONVERSION, {id: 8, name: "Oblique", status: "converting", progress, converted: 0}), Object.assign({}, CONVERSION, extra)]});
+    const card = id => document.querySelector('.ta-conversion[data-id="' + id + '"]');
+    const poll = async () => { jest.advanceTimersByTime(2000); await ticks(); };
+    beforeEach(() => { jest.useFakeTimers(); document.body.innerHTML = page('dataset.html'); });
+    afterEach(() => { window.localStorage.clear(); });
+
+    it("makes one task however often Create task is pressed, its panel closed and opened again included", async () => {
+        let answer;
+        const fetchFn = server({[URL5]: [at(0.1), at(0.2), at(0.3)], [C9 + "/task"]: INFO,
+                                ["POST " + C9 + "/task"]: () => new Promise(r => { answer = r; })});
+        dataset.init(document, fetchFn);
+        await ticks();
+        const create = () => card(9).querySelector('[data-act="task-create"]');
+        const posts = () => calls(fetchFn).filter(c => c === "POST " + C9 + "/task").length;
+        click(card(9).querySelector('[data-act="task"]'));
+        await ticks();
+        click(create());
+        await poll();
+        expect(create().disabled).toBe(true);
+        click(create());
+        click(card(9).querySelector('[data-act="task"]'));
+        click(card(9).querySelector('[data-act="task"]'));
+        await ticks();
+        expect(create().disabled).toBe(true);
+        click(create());
+        expect(posts()).toBe(1);
+        answer({ok: false, status: 400, json: () => Promise.resolve({error: "No space"})});
+        await ticks();
+        expect(create().disabled).toBe(false);
+        expect(card(9).querySelector(".ta-task-message").textContent).toBe("No space");
+        await poll();
+        expect(card(9).querySelector(".ta-task-message").textContent).toBe("No space");
+    });
+
+    it("keeps the field typed in and the Files table as they are when a poll redraws the Worksets tab", async () => {
+        const fetchFn = server({[URL5]: [at(0.1), at(0.2), at(0.3, {name: "Nadir east"})], [C9 + "/task"]: INFO, [C9]: Object.assign({}, CONVERSION, FILES)});
+        dataset.init(document, fetchFn);
+        await ticks();
+        click(card(9).querySelector('[data-act="files"]'));
+        click(card(9).querySelector('[data-act="task"]'));
+        await ticks();
+        const name = card(9).querySelector('[name="task-name"]'), row = card(9).querySelector('tr[data-path="b_T.JPG"]');
+        const cancel = card(8).querySelector('[data-act="cancel"]');
+        name.value = "Roof, typed";
+        name.focus();
+        click(row);
+        await poll();
+        expect(card(8).textContent).toContain("20%");
+        expect(card(8).querySelector('[data-act="cancel"]')).toBe(cancel);
+        // Loaded once: nothing of its files changed
+        expect(calls(fetchFn).filter(c => c === "GET " + C9).length).toBe(1);
+        // Also when its own card changes
+        await poll();
+        expect(card(9).querySelector("strong").textContent).toBe("Nadir east");
+        expect(document.activeElement).toBe(name);
+        expect(name.value).toBe("Roof, typed");
+        expect(card(9).querySelector('tr[data-path="b_T.JPG"]')).toBe(row);
+        expect(row.classList.contains("ta-selected")).toBe(true);
+        // Closed, it is empty
+        click(card(9).querySelector('[data-act="task"]'));
+        expect(card(9).querySelector(".ta-conversion-task").innerHTML).toBe("");
+    });
+
+    it("loads a workset's files again once a job changed them, the table scrolled where it was", async () => {
+        const more = {results: {files: FILES.results.files.slice(0, 1)}};
+        const fetchFn = server({[URL5]: [at(0.1), at(0.2, {removed: 1})], [C9]: [Object.assign({}, CONVERSION, FILES), Object.assign({}, CONVERSION, more)]});
+        dataset.init(document, fetchFn);
+        await ticks();
+        click(card(9).querySelector('[data-act="files"]'));
+        await ticks();
+        card(9).querySelector(".ta-results-scroll").scrollTop = 40;
+        await poll();
+        expect(card(9).querySelectorAll("tr[data-path]").length).toBe(1);
+        expect(card(9).querySelector(".ta-results-scroll").scrollTop).toBe(40);
+    });
+
+    it("draws the worksets added, deleted and finished since", async () => {
+        const c = (id, extra) => Object.assign({}, CONVERSION, {id, name: "W" + id}, extra);
+        const d = list => Object.assign({}, at(0.1), {conversions: list});
+        const fetchFn = server({[URL5]: [d([c(8, {status: "converting"}), c(7)]), d([c(9, {status: "converting"}), c(8)]), d([])]});
+        dataset.init(document, fetchFn);
+        const ids = () => [].map.call(document.querySelectorAll(".ta-conversion"), el => el.getAttribute("data-id"));
+        await ticks();
+        expect(ids()).toEqual(["8", "7"]);
+        await poll();
+        expect(ids()).toEqual(["9", "8"]);
+        expect(card(8).querySelector(".label").textContent).not.toContain("Converting");
+        expect(card(8).querySelector(".progress")).toBe(null);
+        await poll();
+        expect(ids()).toEqual([]);
+        expect($("ta-conversions").textContent).toContain("No worksets yet");
+    });
+
+    it("says a workset's files could not be loaded, and loads them when asked again", async () => {
+        const idle = Object.assign({}, at(0), {conversions: [CONVERSION]});
+        const fetchFn = server({[URL5]: idle, [C9]: [refuse("Busy"), Object.assign({}, CONVERSION, FILES)]});
+        // The first answer is a refusal
+        dataset.init(document, fetchFn);
+        await ticks();
+        click(card(9).querySelector('[data-act="files"]'));
+        await ticks();
+        const files = card(9).querySelector(".ta-conversion-files");
+        expect(files.textContent).toContain("Could not load the files: Busy");
+        click(files.querySelector('[data-act="files-again"]'));
+        expect(files.textContent).toContain("Loading");
+        await ticks();
+        expect(files.querySelectorAll("tr[data-path]").length).toBe(2);
+    });
+
+    it("loads a workset's files at the next poll when a request for them failed", async () => {
+        const fetchFn = server({[URL5]: [at(0.1), at(0.2)], [C9]: [() => Promise.reject(new TypeError("Failed to fetch")), Object.assign({}, CONVERSION, FILES)]});
+        dataset.init(document, fetchFn);
+        await ticks();
+        click(card(9).querySelector('[data-act="files"]'));
+        await ticks();
+        expect(card(9).querySelector(".ta-conversion-files").textContent).toContain("Could not load the files");
+        await poll();
+        expect(card(9).querySelectorAll("tr[data-path]").length).toBe(2);
+    });
+
+    it("keeps a refusal on the dataset's page until the next action", async () => {
+        const fetchFn = server({[URL5]: at(0.1), ["POST " + URL5 + "/analyze"]: [refuse("A workset is converting"), at(0.2)]});
+        dataset.init(document, fetchFn);
+        await ticks();
+        click($("ta-analyze"));
+        await ticks();
+        await poll();
+        await poll();
+        expect($("ta-notice").textContent).toBe("A workset is converting");
+        click($("ta-analyze"));
+        await ticks();
+        expect($("ta-notice").textContent).toBe("");
+    });
+
+    it("keeps a refusal in the datasets list until the next action", async () => {
+        document.body.innerHTML = page('datasets.html');
+        const list = {datasets: [Object.assign({}, DATASET, {busy: true})], projects: []};
+        const fetchFn = server({[API + "datasets"]: list, ["POST " + URL5 + "/analyze"]: [refuse("A workset is converting"), DATASET]});
+        datasets.init(document, fetchFn);
+        await ticks();
+        click(document.querySelector(".ta-analyze"));
+        await ticks();
+        await poll();
+        expect($("ta-notice").textContent).toBe("A workset is converting");
+        click(document.querySelector(".ta-analyze"));
+        await ticks();
+        expect($("ta-notice").textContent).toBe("");
+    });
+});
+
 describe("the mosaic viewer", () => {
     const C9 = "/api/plugins/dji-thermal/datasets/5/conversions/9";
     const BOUNDS = [10.0, 45.0, 10.001, 45.001];
@@ -2756,6 +2917,30 @@ describe("the mosaic viewer", () => {
         expect(viewer.takenText(["2026:10:12 18:29:50", "2026:10:13 09:00:00"])).toBe("2026-10-12 18:29 – 2026-10-13 09:00");
         expect(viewer.takenText(["2026:10:12 18:29:50"])).toBe("2026-10-12 18:29");
         expect(viewer.takenText([])).toBe("");
+    });
+
+    it("keeps the map, the range being typed and a refusal while the mosaics are built again, and draws the new ones", async () => {
+        jest.useFakeTimers();
+        const building = p => Object.assign({}, VIEWER, {mosaic_status: "building", mosaic_progress: p});
+        const built = Object.assign({}, VIEWER, {built_at: "2026-10-18T12:00:00Z"});
+        const L = fakeLeaflet();
+        start(server({[C9 + "/mosaics"]: [building(0.1), building(0.2), building(0.3), built],
+                      ["POST " + C9 + "/cancel"]: () => Promise.resolve({ok: false, status: 400, json: () => Promise.resolve({error: "Too late"})})}), L);
+        await ticks();
+        const min = $("ta-viewer-min");
+        min.value = "17";
+        click($("ta-viewer-cancel"));
+        await ticks();
+        for (let i = 0; i < 2; i++) { jest.advanceTimersByTime(2000); await ticks(); }
+        expect($("ta-viewer-status").innerHTML).toContain("width: 30%");
+        expect($("ta-viewer-notice").textContent).toBe("Too late");
+        expect($("ta-viewer-min")).toBe(min);
+        expect(min.value).toBe("17");
+        expect(L.tiles.length).toBe(1);
+        jest.advanceTimersByTime(2000);
+        await ticks();
+        expect(L.tiles.length).toBe(2);
+        expect($("ta-viewer-min").value).toBe("12.3");
     });
 
     it("asks for a tile's values once, and again when the mosaic is built again", () => {

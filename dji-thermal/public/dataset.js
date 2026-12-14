@@ -630,8 +630,12 @@
                 opts.headers["Content-Type"] = "application/json";
                 opts.body = JSON.stringify(data);
             }
+            say("");
             return fetchFn(u, opts).then(core.readJson, core.unreachable);
         }
+
+        // What the last action answered, kept until the next one (the status line is drawn again at each poll)
+        var say = core.notice($("ta-notice"));
 
         function status(text, cls) {
             $("ta-status").className = "ta-status" + (cls ? " " + cls : "");
@@ -697,8 +701,8 @@
             renderStatus(d);
 
             var a = d.analysis || {};
-            $("ta-overview").innerHTML = overviewHtml(d);
-            $("ta-steps").innerHTML = stepsHtml(d);
+            core.draw($("ta-overview"), overviewHtml(d));
+            core.draw($("ta-steps"), stepsHtml(d));
             // Converting needs no analysis: the tabs show as soon as there are images (or conversions)
             $("ta-tabs").hidden = !a.files && !d.file_count && !(d.conversions || []).length;
             // Before the analysis only the Worksets tab has something to show; the page opens on it unless a tab was chosen
@@ -718,7 +722,7 @@
                 var key = [d.analyzed_at, a.files.length, view.frames].join("|");
                 if (key !== filesKey) renderFiles();
                 filesKey = key;
-                $("ta-tab-problems").innerHTML = problemsHtml(a, d.can_change);
+                core.draw($("ta-tab-problems"), problemsHtml(a, d.can_change));
                 // Redrawn only when it changes, not to lose the preset panel's fields
                 var plan = planHtml(a, d.can_change);
                 if (plan !== planShown) {
@@ -727,7 +731,8 @@
                     preset = null;
                 }
             } else {
-                ["files", "problems", "webodm"].forEach(function (t) { $("ta-tab-" + t).innerHTML = ""; });
+                core.draw($("ta-tab-problems"), "");
+                ["files", "webodm"].forEach(function (t) { $("ta-tab-" + t).innerHTML = ""; });
                 filesKey = null;
                 planShown = null;
                 preset = null;
@@ -844,12 +849,12 @@
                 return yes && send(url + "/remove", "POST", {files: paths});
             }).then(function (r) {
                 if (!r) return;
-                if (!r.ok) return status(esc(core.errorText(r.data, "Could not remove the files.")), "text-danger");
+                if (!r.ok) return say(esc(core.errorText(r.data, "Could not remove the files.")));
                 view.selected = [];
                 hovered = null;
                 anchor = null;
                 render(r.data);
-                status('<i class="fa fa-check"></i> ' + esc(core.count(r.data.files_removed, "file", "files")) +
+                say('<i class="fa fa-check"></i> ' + esc(core.count(r.data.files_removed, "file", "files")) +
                     " removed. Analyze again to bring the summary, problems and plan up to date.", "text-success");
             });
         }
@@ -889,7 +894,7 @@
 
         function action(u, failure) {
             return send(u, "POST", {}).then(function (r) {
-                if (!r.ok) return status(esc(core.errorText(r.data, failure)), "text-danger");
+                if (!r.ok) return say(esc(core.errorText(r.data, failure)));
                 render(r.data);
             });
         }
@@ -1137,7 +1142,7 @@
             core.askName(doc, "Rename dataset", dataset.name).then(function (name) {
                 if (!name) return;
                 return send(url, "PATCH", {name: name}).then(function (r) {
-                    if (!r.ok) return status(esc(core.errorText(r.data, "Could not rename the dataset.")), "text-danger");
+                    if (!r.ok) return say(esc(core.errorText(r.data, "Could not rename the dataset.")));
                     render(r.data);
                 });
             });
@@ -1147,7 +1152,7 @@
             core.ask(doc, "Delete dataset", core.deleteText(dataset), "Delete", "danger").then(function (yes) {
                 if (!yes) return;
                 return send(url, "DELETE").then(function (r) {
-                    if (!r.ok) return status(esc(core.errorText(r.data, "Could not delete the dataset.")), "text-danger");
+                    if (!r.ok) return say(esc(core.errorText(r.data, "Could not delete the dataset.")));
                     nav(publicUrl);
                 });
             });
@@ -1164,6 +1169,7 @@
         function addImages(files) {
             uploading = true;
             unsent = [];
+            say("");
             $("ta-add-failed").hidden = true;
             render(dataset);
             var bar = $("ta-add-progress");
@@ -1197,7 +1203,7 @@
         $("ta-add-files").addEventListener("change", function (e) {
             var files = [].slice.call(e.target.files || []);
             e.target.value = "";
-            if (!files.filter(core.isImage).length) return status("Choose JPEG images (the flight's R-JPEGs).", "text-danger");
+            if (!files.filter(core.isImage).length) return say("Choose JPEG images (the flight's R-JPEGs).");
             addImages(files);
         });
 

@@ -138,6 +138,7 @@
         var $ = function (id) { return doc.getElementById(id); };
         var table = $("ta-table"), body = $("ta-body"), message = $("ta-message"), filter = $("ta-project-filter"), search = $("ta-search");
         var dialog = $("ta-new-dialog");
+        var say = core.notice($("ta-notice"));      // what an action answered, kept until the next one
 
         // stage: the New Dataset dialog's, "idle", "working" (creating, or starting the analysis: nothing to press),
         // "uploading" or "failed" (some images could not be sent). upload: the dataset being made, while it is.
@@ -167,7 +168,7 @@
             } else {
                 message.textContent = "";
                 table.hidden = false;
-                body.innerHTML = sortDatasets(shown, sort.key, sort.desc).map(function (d) { return datasetRow(d, publicUrl); }).join("");
+                core.draw(body, sortDatasets(shown, sort.key, sort.desc).map(function (d) { return datasetRow(d, publicUrl); }).join(""));
             }
         }
 
@@ -235,6 +236,7 @@
 
         function send(url, method, data) {
             var opts = {method: method, credentials: "same-origin", headers: {"X-CSRFToken": csrf}};
+            say("");
             if (data !== undefined) {
                 opts.headers["Content-Type"] = "application/json";
                 opts.body = JSON.stringify(data);
@@ -251,20 +253,20 @@
                 core.askName(doc, "Rename dataset", d.name).then(function (name) {
                     if (!name) return;
                     return send(API + "datasets/" + d.id, "PATCH", {name: name}).then(function (r) {
-                        if (!r.ok) message.textContent = core.errorText(r.data, "Could not rename the dataset.");
+                        if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not rename the dataset.")));
                         return load();
                     });
                 });
             } else if (a.classList.contains("ta-analyze")) {
                 send(API + "datasets/" + d.id + "/analyze", "POST", {}).then(function (r) {
-                    if (!r.ok) message.textContent = core.errorText(r.data, "Could not start the analysis.");
+                    if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not start the analysis.")));
                     return load();
                 });
             } else if (a.classList.contains("ta-delete")) {
                 core.ask(doc, "Delete dataset", core.deleteText(d), "Delete", "danger").then(function (yes) {
                     if (!yes) return;
                     return send(API + "datasets/" + d.id, "DELETE").then(function (r) {
-                        if (!r.ok) message.textContent = core.errorText(r.data, "Could not delete the dataset.");
+                        if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not delete the dataset.")));
                         return load();
                     });
                 });
@@ -349,9 +351,9 @@
                 return Promise.resolve(made.sending).then(function () {
                     return send(API + "datasets/" + made.dataset.id, "DELETE");
                 }).then(function (r) {
-                    if (!r.ok) message.textContent = core.errorText(r.data, "Could not delete the canceled dataset.");
+                    if (!r.ok) say(core.escapeHtml(core.errorText(r.data, "Could not delete the canceled dataset.")));
                 }, function () {
-                    message.textContent = "Could not delete the canceled dataset.";
+                    say("Could not delete the canceled dataset.");
                 }).then(function () {
                     closeDialog();
                     return load();

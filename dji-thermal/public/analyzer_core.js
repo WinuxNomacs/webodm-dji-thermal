@@ -633,6 +633,25 @@
     var UNREACHABLE = "Could not reach the server: check the connection, then try again.";
     function unreachable() { return {ok: false, data: {detail: UNREACHABLE}}; }
 
+    // An element's content drawn only when it would change: a poll that brings nothing new keeps its fields, focus and
+    // scrolling. True when it was drawn
+    function draw(el, html) {
+        if (el.taHtml === html) return false;
+        el.innerHTML = html;
+        el.taHtml = html;
+        return true;
+    }
+
+    // What a page's action answered (a refusal, or what was done), on a line of its own that a poll leaves alone:
+    // a function of its HTML ("" hides it) and its class
+    function notice(el) {
+        return function (html, cls) {
+            el.className = "ta-status " + (cls || "text-danger");
+            el.innerHTML = html || "";
+            el.hidden = !html;
+        };
+    }
+
     // The first message of a DRF error ({field: ["message"]} or {detail: "message"})
     function errorText(data, fallback) {
         if (data) {
@@ -722,7 +741,7 @@
     var api = {
         escapeHtml: escapeHtml, formatBytes: formatBytes, formatDate: formatDate, formatNumber: formatNumber,
         statusLabel: statusLabel, severityLabel: severityLabel, kindLabel: kindLabel, uploadName: uploadName,
-        isImage: isImage, exifCamera: exifCamera, readCamera: readCamera, datasetName: datasetName, namingImage: namingImage, batches: batches, uploadFiles: uploadFiles, readJson: readJson, pollDelay: pollDelay, unreachable: unreachable, errorText: errorText,
+        isImage: isImage, exifCamera: exifCamera, readCamera: readCamera, datasetName: datasetName, namingImage: namingImage, batches: batches, uploadFiles: uploadFiles, readJson: readJson, pollDelay: pollDelay, unreachable: unreachable, errorText: errorText, draw: draw, notice: notice,
         framesPalette: framesPalette, unitOf: unitOf, userUnit: userUnit, unitSymbol: unitSymbol, convertTemp: convertTemp, convertDelta: convertDelta,
         formatTemp: formatTemp, formatDelta: formatDelta, stageText: stageText, mosaicLabel: mosaicLabel,
         batchTimeout: batchTimeout, RETRY_WAITS_MS: RETRY_WAITS_MS, unanswered: unanswered, uploadText: uploadText, failedText: failedText, median: median, count: count, deleteText: deleteText, dialog: dialog, ask: ask, askName: askName,
