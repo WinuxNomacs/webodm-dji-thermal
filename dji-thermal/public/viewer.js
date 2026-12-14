@@ -539,12 +539,14 @@
             $("ta-viewer-readout").innerHTML = '<span class="ta-message">' + esc(READOUT_HINT) + "</span>";
         }
 
-        // The frames that saw a point, for the tab shown; keep: the frame to show again if it saw it too
+        // The frames that saw a point, for the tab shown; keep: the frame to show again if it saw it too. A reply for a
+        // point asked for before another, or before the window was closed, is dropped
+        var selected = 0;
         function select(latlng, keep) {
-            var askedTab = tab;
+            var mine = ++selected, askedTab = tab;
             return fetchFn(Frames.framesUrl(base, tab, latlng), {credentials: "same-origin"})
                 .then(core.readJson, core.unreachable).then(function (r) {
-                    if (askedTab !== tab) return;
+                    if (mine !== selected || askedTab !== tab) return;
                     if (!r.ok) {
                         pick = {latlng: latlng, frames: [], models: true, at: 0};
                         showPick();
@@ -571,6 +573,7 @@
         }
 
         function closePick() {
+            selected++;
             pick = null;
             if (pipMove) pipMove.reset();
             $("ta-viewer-pip").hidden = true;
