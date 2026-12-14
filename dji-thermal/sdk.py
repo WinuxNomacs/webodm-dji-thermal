@@ -8,9 +8,11 @@ An upload is DJI's zip as downloaded. Only what the plugin needs is kept: the li
 License.txt and one sample image per camera, to check the SDK with. It is checked in a staging folder before it
 replaces the SDK in place.
 
-On Windows, the process dji-thermal-cli runs DJI's library in keeps the SDK's folder from being replaced or removed:
-WebODM's web process ends its own first (_close), and its worker ends its own after each job (used_by_job), so only a
-job that is measuring stands in the way, which is said (IN_USE).
+On Windows, the process dji-thermal-cli runs DJI's library in keeps the SDK's folder from being replaced or removed,
+and with it the plugin's, which WebODM moves to update the plugin and deletes to remove it. So none outlives its use:
+the worker ends its own after each job (used_by_job), the web process its own before replacing the SDK, when the
+plugin is disabled (close), and once it was not used for a while (_close_when_idle). Only a job that is measuring
+stands in the way, which is said (IN_USE).
 """
 
 import datetime
@@ -19,6 +21,7 @@ import os
 import platform
 import shutil
 import tempfile
+import threading
 import zipfile
 from contextlib import contextmanager
 
@@ -42,6 +45,11 @@ IN_USE = ("DJI's SDK in place is in use and is kept as it was ({}): wait for the
           "made to finish, then try again")
 
 _jobs = 0       # the worker's jobs running in this process (used_by_job)
+# How long after its last use the web process ends the SDK's process (Windows): far longer than measuring one photo,
+# the most a request does with the settings current() gave it
+IDLE_SECONDS = 60
+_idle = None    # the timer that does
+_idle_lock = threading.Lock()
 
 
 class SdkError(ValueError):
@@ -82,6 +90,26 @@ def _close(folder):
         pass
 
 
+def close():
+    """Ends the process this one runs the SDK in, where it would keep the SDK, and the plugin, from being replaced"""
+    if portable.OPEN_HOLDS_FILES:
+        _close(target_dir())
+
+
+def _close_when_idle(folder):
+    """The SDK in folder is about to be used: its process ends IDLE_SECONDS after the last such use. Not for a job,
+    which measures for as long as it takes and ends it itself (used_by_job)"""
+    global _idle
+    if not portable.OPEN_HOLDS_FILES or _jobs:
+        return
+    with _idle_lock:
+        if _idle is not None:
+            _idle.cancel()
+        _idle = threading.Timer(IDLE_SECONDS, _close, (folder,))
+        _idle.daemon = True
+        _idle.start()
+
+
 @contextmanager
 def used_by_job():
     """Around a job of WebODM's worker: the last one running in this process ends the SDK's process, where it would
@@ -92,8 +120,8 @@ def used_by_job():
         yield
     finally:
         _jobs -= 1
-        if portable.OPEN_HOLDS_FILES and not _jobs:
-            _close(target_dir())
+        if not _jobs:
+            close()
 
 
 def _has_library(folder):
@@ -115,9 +143,13 @@ def current():
         if not _has_library(deployed):
             raise SdkError("{} is set to {}, which has no DJI Thermal SDK: upload one on the DJI Thermal page"
                            .format(ENV, deployed))
+        _close_when_idle(deployed)
         return deployed
     uploaded = uploaded_dir()
-    return uploaded if _has_library(uploaded) else None
+    if not _has_library(uploaded):
+        return None
+    _close_when_idle(uploaded)
+    return uploaded
 
 
 def read_info(folder):

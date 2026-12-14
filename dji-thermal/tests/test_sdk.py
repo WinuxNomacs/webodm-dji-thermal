@@ -10,6 +10,7 @@ import importlib
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 import zipfile
 from unittest import mock
@@ -142,6 +143,43 @@ class TestWhichSdk(SdkTestCase):
                         pass
                     close.assert_not_called()       # the other job is still measuring with it
                 close.assert_called_once_with(self.uploaded)
+
+    def test_on_windows_the_web_process_ends_the_sdks_process_once_it_is_not_used_any_more(self):
+        fake_sdk(self.uploaded)
+        ended = threading.Event()
+        with mock.patch.object(sdk, "_close", side_effect=lambda folder: ended.set()) as close, \
+                mock.patch.object(sdk, "IDLE_SECONDS", 0.05):
+            converter.settings({})
+            self.assertFalse(ended.wait(0.3))           # elsewhere it keeps running, ready for the next photo
+            with mock.patch.object(portable, "OPEN_HOLDS_FILES", True):
+                converter.settings({})
+                self.assertTrue(ended.wait(5))
+                close.assert_called_once_with(self.uploaded)
+                ended.clear()
+                with sdk.used_by_job():
+                    converter.settings({})
+                    self.assertFalse(ended.wait(0.3))   # a job measures for as long as it takes
+
+    def test_each_use_of_the_sdk_puts_off_the_end_of_its_process(self):
+        fake_sdk(self.uploaded)
+        with mock.patch.object(sdk, "_close") as close, mock.patch.object(portable, "OPEN_HOLDS_FILES", True), \
+                mock.patch.object(sdk.threading, "Timer") as timer:
+            sdk.current()
+            first = timer.return_value
+            first.cancel.reset_mock()
+            sdk.current()
+            first.cancel.assert_called_once_with()
+            self.assertEqual(timer.call_args, mock.call(sdk.IDLE_SECONDS, close, (self.uploaded,)))
+        sdk._idle = None
+
+    def test_disabling_the_plugin_ends_the_sdks_process_on_windows_only(self):
+        plugin = get_plugin_by_name("dji-thermal", only_active=False)
+        with mock.patch.object(sdk, "_close") as close:
+            plugin.disable()
+            close.assert_not_called()
+            with mock.patch.object(portable, "OPEN_HOLDS_FILES", True):
+                plugin.disable()
+            close.assert_called_once_with(self.uploaded)
 
     def test_the_sdk_set_at_deployment_is_not_removed_here(self):
         os.environ[sdk.ENV] = fake_sdk(self.path("deployed"))

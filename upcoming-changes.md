@@ -3690,14 +3690,24 @@ each before fixing it, and see its test fail first.
 - V2-6 [E] The first view of a model encodes six textures at once: 529 MB each at 4096 px (133 MB at 2048), 2.4 GB at
   8192. Phones are sent the full size too.
 
-**V3. Native Windows** (built 2026-12-13; V3-1 and V3-2 wait for a dji-thermal-cli release)
+**V3. Native Windows** (built 2026-12-13; dji-thermal-cli 1.16.0 released and pinned)
 - V3-3, V3-4 and V3-5 are built (`native-windows`): `portable.let_others_in` (20 ms at each photo, in an eventlet worker
   only); paths with `/` everywhere (`portable.within`), records written with Windows' `\` read so too; mosaics moved in
   place all or none (`portable.move_all`), a build that can't replace the old ones failing with the reason.
 - V3-1: dji-thermal-cli branch `sdk-child-green-threads`. The replies are read in a thread of the system's, with its
   queue and pipes. Found on the way: a call that waited while the SDK's process crashed could be answered with another
   file's temperatures (the next process numbers its files from 1 again); now refused. New: `close_sdk(folder)`.
-- V3-2: branch `windows-sdk`, needing that `close_sdk`: merged once the release is on PyPI and pinned.
+- V3-2: branch `windows-sdk`, with that `close_sdk`: the SDK is replaced or removed whole or not at all, and said.
+- Checked on native Windows 4.1.0 (2026-12-13, the plugin's zip, DJI's SDK uploaded): 217 photos in two subfolders
+  analyzed in 20 s; a harmonized workset with mosaics in 410 s while another dataset was analyzed (slowest page
+  request 0.7 s); the SDK not removed under it; frames opened from the mosaic; an image removed; a workset of 433
+  photos in 630 s with its page open, ready (issue 2).
+- Found there, fixed on `windows-sdk`, **to check there again**: (a) a job's file read in the instant it is replaced was
+  taken for an empty one (about 6 % of reads in a tight loop), and a mosaic build lost its files: `portable.read`,
+  and `mosaics.check_stale` discards only an ended build's. (b) The web process's SDK process was left running, so
+  deleting the plugin failed halfway; an update, which moves the same folder, would too (read in WebODM's code): it
+  now ends after 60 s without use and when the plugin is disabled (`sdk.close`, `sdk._close_when_idle`). A job
+  measuring at that moment still holds the folder: `docs/installing.md` says to remove the SDK first.
 - How each can fail: the SDK's process crashes or hangs (the photo fails, after 120 s at most; the worker goes on); its
   folder is held by a running job (kept whole, said on the page); a mosaic is open (kept whole, said on the workset).
 - To check on the native Windows install: with DJI's SDK uploaded, a workset of over 5 minutes with photos in
