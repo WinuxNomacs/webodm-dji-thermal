@@ -24,6 +24,13 @@
   webodm adds more traditional Kelvin support"): only once WebODM's units offer it.
 
 **Done**
+- **Release 2.0.0** (`release-review`, `release/2.0.0`) — 2026-12-14, prepared; the user pushes and tags. The review of
+  the changes since 1.5.0 found 12 defects, none a wrong temperature, all fixed with tests but the task panel's Close
+  (checked in a browser). Rehearsed from 1.5.0 on a throwaway WebODM 4.1.1, by deleting the plugin and loading the zip,
+  and by the plugin list's update: what 1.5.0 saved is read the same. Installed afresh on 4.0.0, 4.1.1 and native
+  Windows 4.1.0, the user's check done on 4.0.0 and Windows. Known limit, WebODM's: it sends the worker a job's source
+  lines read from the plugin's file, so a job started between an update and the restart fails (the docs say to let jobs
+  finish first).
 - **The plugin on WebODM 4.1.x** — 2026-12-14, checked in a browser on 4.1.1 (4.1.0 on native Windows, under V3); no bug
   found, no code changed. With 40 of the M4T flight's photos: a DJI Thermal Task harmonized and processed; an Analyzer
   dataset analyzed, converted, its mosaics, the frame page, and a task created from the workset and processed; on the

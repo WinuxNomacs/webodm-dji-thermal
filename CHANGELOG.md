@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.0.0 (2026-12-14)
+
+For WebODM 4.0.0 and later (checked on 4.0.0 and 4.1.1), in Docker (Linux, Windows, macOS) or from its native Windows
+installer. **WebODM 3.x is no longer supported: stay on version 1.5.0 there**, the last for it. Bug fixes only: your
+datasets, worksets, measurements and tasks are kept, and temperatures are measured as in 1.5.0.
+
+Updating: let the plugin's jobs finish, then update it from WebODM's plugin list, or delete it there and load the new
+zip, and **restart WebODM** ([Updating](docs/installing.md#updating-or-reinstalling)). If you uploaded DJI's SDK, upload
+it again afterwards; on native Windows, restart WebODM before updating too.
+
+**Changed**
+
+- **WebODM 4.0.0 is the oldest version the plugin runs on.** The docs say how to stay on, or go back to, 1.5.0 on 3.x.
+- **Restart WebODM after installing the plugin too**, as WebODM 4.1.1 now asks: until then the plugin's pages may answer
+  "not found".
+- dji-thermal-cli 1.16.0 (was 1.15.0).
+
+**Fixed: WebODM 4.1**
+
+- **Thermal 3D works on the models WebODM 4.1 streams**, which stayed grey, and its panels make room for WebODM's own.
+
+**Fixed: native Windows**
+
+- **A job longer than five minutes is no longer marked failed while it runs** (issue 2).
+- DJI's Thermal SDK works in WebODM's worker, and can be replaced or removed, or the page says why it can't.
+- Photos in subfolders can be removed, and opened from a mosaic. WebODM's other work goes on during a long job.
+- Mosaics built again replace those built before all together or not at all, also when one is being downloaded.
+
+**Fixed: uploads and tasks**
+
+- **A dropped connection no longer loses photos.** A request the server doesn't answer is sent again for about a minute
+  and a half, and a server that stays away ends the upload, instead of making a task of some of the photos.
+- An upload no longer waits forever for a request lost on the way, and the DJI Thermal Task panel can be closed while
+  the server doesn't answer.
+- A DJI Thermal Task whose workset failed is kept once you give it another workset's images, where WebODM deleted it
+  after 72 hours. The project page says when WebODM will delete one.
+- A task keeps its GCP file, `geo.txt` and `image_groups.txt` when another workset's images replace its own.
+- One press makes one task, one analysis or one build of mosaics, however often the button is pressed.
+
+**Fixed: readings and mosaics**
+
+- **The frame page and the photos windows never show one photo's picture or temperatures under another's name** while a
+  slow answer is on its way, and say why a photo can't be measured.
+- **Mosaics built again are made of the workset's own photos**, not of those added to the dataset since. Mosaics built
+  by 1.5.0 with photos added later are marked, to be built again.
+- A canceled build of mosaics no longer spoils the one started after it.
+- A measurement saved on a frame is no longer also left in the list of unsaved ones when its form is closed meanwhile.
+- A palette or a photo that couldn't be loaded is asked for again, or the page says so.
+
+**Fixed: the Analyzer while a job runs**
+
+- What you type, select or scroll stays as it is while the page follows a job, and an error stays readable.
+- A job lost when WebODM was restarted, or that could never start, is marked failed instead of running for good.
+- The pages still answer when the server's disk is full, so that you can make room. The datasets list and the photos that
+  saw a spot ask less of the server.
+
 ## 1.5.0 (2026-11-27)
 
 For WebODM 3.3.2 and 4.0.0, in Docker (Linux, Windows, macOS) or from its native Windows installer.
